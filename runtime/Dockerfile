@@ -23,7 +23,7 @@
 # generated-media direct fallback, merged 2026-05-22), use the from-source
 # workflow above.
 ARG OPENCLAW_REPO=ghcr.io/openclaw/openclaw
-ARG OPENCLAW_TAG=2026.11.10
+ARG OPENCLAW_TAG=2026.12.3
 FROM ${OPENCLAW_REPO}:${OPENCLAW_TAG} AS base
 
 ENV OPENCLAW_PORT=7788
@@ -92,7 +92,7 @@ RUN apt-get update \
 # own /app/node_modules. Keep this ARG in lockstep with that version anyway, so both speak the same
 # protocol to the one Chrome — when OPENCLAW_TAG moves:
 #   docker run --rm --entrypoint sh ghcr.io/openclaw/openclaw:$OPENCLAW_TAG -c 'grep playwright-core /app/package.json'
-# (openclaw 2026.11.10 pins playwright-core 1.64.1 exactly. The browser is the Chrome/Chromium the apt
+# (openclaw 2026.12.3 pins playwright-core 1.64.1 exactly. The browser is the Chrome/Chromium the apt
 # step above installs — hence PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD.)
 # Unpinned before: `npm install -g playwright` took whatever npm called latest at build time, so the
 # shipped version changed silently the first time the layer cache missed — a rebuild today would jump
@@ -219,7 +219,7 @@ RUN cd /app/dist/extensions && \
 
 # Deep Research's model calls get their own time limit and low reasoning.
 # Its portable engine calls runtime.llm.complete with neither `execution.timeoutMs` nor `reasoning`
-# (extensions/deep-research/src/portable-tool.ts, unchanged on upstream main as of 2026.11.10), so every
+# (extensions/deep-research/src/portable-tool.ts, unchanged on upstream as of 2026.12.3), so every
 # call is cut at the host default of 30 s and runs at the model's default thinking. Reasoning models
 # never answer inside that: Kimi K3.1 Pro (the customers' default) needed 64 s for a plan step, and
 # GLM-5.3 spent all 4,096 output tokens on reasoning and returned no answer, so every research came
