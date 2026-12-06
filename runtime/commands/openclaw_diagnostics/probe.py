@@ -50,12 +50,43 @@ def probe_readyz() -> None:
     print(format_probe_line(status, body))
 
 
+#: The channel the owner's web chat arrives through. Of all channels, only its failure stops chat.
+OWN_CHAT_CHANNEL: Final[str] = "sellerclaw-ui"
+
+
 def is_ready_payload(body: str) -> bool:
+    """True when the gateway can take the owner's chat.
+
+    ``ready`` (and the 503 status with it) also counts every other channel — a logged-out WhatsApp
+    or a revoked Telegram token turns it false while chat keeps working. ``coreReady`` leaves
+    channels out, so a core-ready gateway whose ``failing`` list does not name our own channel is
+    ready as well. Same rule as ``sellerclaw_agent.cloud.supervisor_manager._is_ready_payload``.
+    """
     try:
         payload = json.loads(body)
     except Exception:
         return False
-    return payload.get("ready") is True
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("ready") is True:
+        return True
+    if payload.get("coreReady") is not True:
+        return False
+    failing = payload.get("failing")
+    return not any(
+        isinstance(entry, str) and (entry == OWN_CHAT_CHANNEL or entry.startswith(f"{OWN_CHAT_CHANNEL}:"))
+        for entry in (failing if isinstance(failing, list) else [])
+    )
+
+
+def failing_checks(body: str) -> list[str]:
+    """The ``failing`` entries of a ``/ready`` body, for the log line; empty when there are none."""
+    try:
+        payload = json.loads(body)
+    except Exception:
+        return []
+    failing = payload.get("failing") if isinstance(payload, dict) else None
+    return [str(entry) for entry in failing] if isinstance(failing, list) else []
 
 
 def monitor_readiness(openclaw_pid: int, *, attempts: int, interval_seconds: int) -> None:
@@ -75,9 +106,11 @@ def monitor_readiness(openclaw_pid: int, *, attempts: int, interval_seconds: int
             f"status={status_code} body={body_display}"
         )
 
-        if status_code == "200" and is_ready_payload(body):
+        if is_ready_payload(body):
+            failing = failing_checks(body)
+            suffix = f"; channels failing: {', '.join(failing)}" if failing else ""
             print(
-                f"{TAG} Gateway readiness reached ready=true on attempt {attempt}/{attempts}"
+                f"{TAG} Gateway readiness reached ready=true on attempt {attempt}/{attempts}{suffix}"
             )
             return
 

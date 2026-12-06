@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import shutil
 import urllib.error
@@ -210,10 +211,71 @@ def test_a_slow_ready_probe_does_not_mean_the_gateway_is_down(
         pytest.param("not-json", False, id="invalid-json"),
         pytest.param("[]", False, id="json-array-not-object"),
         pytest.param("", False, id="empty-body"),
+        pytest.param(
+            '{"ready": false, "coreReady": true, "failing": ["whatsapp"]}',
+            True,
+            id="another-channel-down-core-ready",
+        ),
+        pytest.param(
+            '{"ready": false, "coreReady": true, "failing": ["whatsapp", "telegram:default"]}',
+            True,
+            id="several-other-channels-down",
+        ),
+        pytest.param(
+            '{"ready": false, "coreReady": true, "failing": ["sellerclaw-ui"]}',
+            False,
+            id="own-chat-channel-down",
+        ),
+        pytest.param(
+            '{"ready": false, "coreReady": true, "failing": ["whatsapp", "sellerclaw-ui:default"]}',
+            False,
+            id="own-chat-channel-account-down",
+        ),
+        pytest.param(
+            '{"ready": false, "coreReady": false, "failing": ["startup-sidecars"]}',
+            False,
+            id="core-still-starting",
+        ),
+        pytest.param('{"ready": false, "coreReady": true}', True, id="core-ready-no-failing-list"),
+        pytest.param(
+            '{"ready": false, "coreReady": "true", "failing": ["whatsapp"]}',
+            False,
+            id="core-ready-not-a-boolean",
+        ),
     ],
 )
 def test_is_ready_payload(body: str, expected: bool) -> None:
     assert _is_ready_payload(body) is expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param(
+            b'{"ready": false, "coreReady": true, "failing": ["whatsapp"]}',
+            True,
+            id="503-only-another-channel-down",
+        ),
+        pytest.param(
+            b'{"ready": false, "coreReady": false, "failing": ["agent-database:supervisor"]}',
+            False,
+            id="503-core-not-ready",
+        ),
+        pytest.param(b"<html>Service Unavailable</html>", False, id="503-not-the-gateway"),
+    ],
+)
+def test_a_503_ready_answer_is_judged_by_its_body(tmp_path: Path, body: bytes, expected: bool) -> None:
+    """A logged-out WhatsApp makes the gateway answer ``/ready`` with 503 while chat still works.
+
+    The status alone told the cloud the agent was still starting, and the whole chat refused the
+    owner's messages until someone relinked WhatsApp.
+    """
+    mgr = _mgr(tmp_path)
+    error = urllib.error.HTTPError(
+        "http://127.0.0.1:7789/ready", 503, "Service Unavailable", None, io.BytesIO(body)  # type: ignore[arg-type]
+    )
+    with patch("sellerclaw_agent.cloud.supervisor_manager.urllib.request.urlopen", side_effect=error):
+        assert mgr._gateway_is_ready() is expected
 
 
 def test_ready_probe_bypasses_the_published_nginx_port(tmp_path: Path) -> None:

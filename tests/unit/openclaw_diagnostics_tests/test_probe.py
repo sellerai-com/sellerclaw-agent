@@ -16,16 +16,32 @@ from openclaw_diagnostics.probe import (
 pytestmark = pytest.mark.unit
 
 
-def test_is_ready_payload_true() -> None:
-    assert is_ready_payload('{"ready": true}') is True
-
-
-def test_is_ready_payload_false() -> None:
-    assert is_ready_payload('{"ready": false}') is False
-
-
-def test_is_ready_payload_invalid() -> None:
-    assert is_ready_payload("not json") is False
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param('{"ready": true}', True, id="ready"),
+        pytest.param('{"ready": false}', False, id="not-ready-no-core-flag"),
+        pytest.param("not json", False, id="invalid-json"),
+        pytest.param("[]", False, id="json-array"),
+        pytest.param(
+            '{"ready": false, "coreReady": true, "failing": ["whatsapp"]}',
+            True,
+            id="another-channel-down-core-ready",
+        ),
+        pytest.param(
+            '{"ready": false, "coreReady": true, "failing": ["sellerclaw-ui"]}',
+            False,
+            id="own-chat-channel-down",
+        ),
+        pytest.param(
+            '{"ready": false, "coreReady": false, "failing": ["startup-sidecars"]}',
+            False,
+            id="core-still-starting",
+        ),
+    ],
+)
+def test_is_ready_payload(body: str, expected: bool) -> None:
+    assert is_ready_payload(body) is expected
 
 
 def test_probe_endpoint_result_success() -> None:
@@ -108,6 +124,23 @@ def test_monitor_readiness_success_after_retry(
     assert "attempt 1/5" in out
     assert "attempt 2/5" in out
     assert "ready=true on attempt 2/5" in out
+
+
+def test_monitor_readiness_counts_a_core_ready_gateway_with_another_channel_down(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with (
+        patch("openclaw_diagnostics.probe.os.kill"),
+        patch("openclaw_diagnostics.probe.time.sleep") as sleep_mock,
+        patch(
+            "openclaw_diagnostics.probe.probe_endpoint_result",
+            return_value=("503", '{"ready": false, "coreReady": true, "failing": ["whatsapp"]}'),
+        ),
+    ):
+        monitor_readiness(1, attempts=5, interval_seconds=0)
+    sleep_mock.assert_not_called()
+    out = capsys.readouterr().out
+    assert "ready=true on attempt 1/5; channels failing: whatsapp" in out
 
 
 def test_monitor_readiness_fallback_readyz_when_exhausted(

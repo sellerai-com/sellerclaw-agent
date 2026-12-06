@@ -85,7 +85,7 @@ attempts = int(sys.argv[1])
 interval = float(sys.argv[2])
 for attempt in range(attempts):
     status, body = probe_endpoint_result(URL_READY)
-    if status == "200" and is_ready_payload(body):
+    if is_ready_payload(body):
         sys.exit(0)
     if attempt + 1 < attempts:
         time.sleep(interval)

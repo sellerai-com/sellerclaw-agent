@@ -277,13 +277,37 @@ def _parse_uptime_seconds_from_line(line: str) -> float | None:
     return float(days * 86400 + a * 60 + b)
 
 
+#: The channel the owner's web chat arrives through. Of all channels, only its failure stops chat.
+OWN_CHAT_CHANNEL = "sellerclaw-ui"
+
+
 def _is_ready_payload(body: str) -> bool:
-    """Return True iff gateway ``/ready`` body is JSON with ``ready: true``."""
+    """Return True when gateway ``/ready`` says the owner's chat can flow.
+
+    ``ready`` (and the HTTP status with it) counts every channel: a WhatsApp number that WhatsApp
+    logged out, or a Telegram bot whose token was revoked, turns it false while the gateway goes on
+    serving chat. Reading that as "not ready" told the cloud the agent was still starting and the
+    whole chat refused messages because one messenger was down. ``coreReady`` leaves channels out
+    and keeps what chat does depend on (startup, database admission, drain, worker runtime), so a
+    core-ready gateway whose ``failing`` list does not name our own channel is ready too. A
+    gateway that does not report ``coreReady`` is judged by ``ready`` alone.
+    """
     try:
         payload = json.loads(body)
     except (ValueError, TypeError):
         return False
-    return isinstance(payload, dict) and payload.get("ready") is True
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("ready") is True:
+        return True
+    if payload.get("coreReady") is not True:
+        return False
+    failing = payload.get("failing")
+    return not any(_names_own_chat_channel(entry) for entry in (failing if isinstance(failing, list) else []))
+
+
+def _names_own_chat_channel(entry: object) -> bool:
+    return isinstance(entry, str) and (entry == OWN_CHAT_CHANNEL or entry.startswith(f"{OWN_CHAT_CHANNEL}:"))
 
 
 def _classify_supervisor_status_line(line: str) -> tuple[str, str | None]:
@@ -688,8 +712,10 @@ class SupervisorContainerManager:
         told no such request existed, and had to say it twice.
 
         So only an answer that actually shows the listener is absent or unhealthy — a refused
-        connection, a non-2xx, a body that says ``ready: false`` — counts as not ready. Being slow
-        does not, and the delivery attempt (which has its own timeouts) decides for itself.
+        connection, a body that says the core or our own channel is not ready — counts as not
+        ready. Being slow does not, and the delivery attempt (which has its own timeouts) decides
+        for itself. Nor does another channel being down: the gateway answers that with 503 and the
+        same detailed body, which ``_is_ready_payload`` reads.
         """
         url = self._gateway_ready_url()
         try:
@@ -697,6 +723,11 @@ class SupervisorContainerManager:
                 if not (200 <= resp.status < 300):
                     return False
                 raw = resp.read()
+        except urllib.error.HTTPError as exc:
+            try:
+                raw = exc.read()
+            except OSError:
+                return False
         except TimeoutError:  # socket.timeout is an alias of this since 3.10
             return True
         except urllib.error.URLError as exc:

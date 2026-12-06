@@ -135,7 +135,7 @@ agent-start:
 		base=$${OPENCLAW_GATEWAY_HTTP_BASE:-http://127.0.0.1:7789}; \
 		deadline=$$(( $$(date +%s) + $(AGENT_START_TIMEOUT) )); \
 		while :; do \
-			if curl -sS -m 5 "$$base/ready" 2>/dev/null | grep -Eq "\"ready\"[[:space:]]*:[[:space:]]*true"; then \
+			if curl -sS -m 5 "$$base/ready" 2>/dev/null | python -c "import sys; from openclaw_diagnostics.probe import is_ready_payload; sys.exit(0 if is_ready_payload(sys.stdin.read()) else 1)"; then \
 				echo "agent-start: OpenClaw is ready."; \
 				exit 0; \
 			fi; \
