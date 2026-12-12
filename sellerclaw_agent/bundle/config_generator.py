@@ -17,14 +17,12 @@ class ModelDefaults:
     agnostic of how refs are derived. ``image_generation_model`` /
     ``video_generation_model`` / ``pdf_model`` are ``None`` when the manifest omits
     the corresponding ``llm.*_model`` block (the key is then dropped from the config).
-    ``compaction_model`` is always set (the caller falls back to ``text_model.primary``
-    when the manifest omits it). There is no memory-flush model: since OpenClaw 2026.11.5
-    the pre-compaction memory flush runs on the session's own model and the config key
-    (``compaction.memoryFlush.model``) is rejected.
+    There is no compaction or memory-flush model: OpenClaw runs both on the session's own
+    model and rejects the config keys — ``compaction.memoryFlush.model`` since 2026.11.5,
+    ``compaction.model`` since 2026.12.9.
     """
 
     model: dict[str, object]
-    compaction_model: str
     image_generation_model: dict[str, object] | None = None
     video_generation_model: dict[str, object] | None = None
     pdf_model: dict[str, object] | None = field(default=None)
@@ -571,10 +569,11 @@ def generate_openclaw_config(
             # No `reserveTokensFloor`: OpenClaw 2026.8 computes the compaction reserve itself
             # and caps it against the active model's context window, so the old fixed 20000
             # floor is gone from the schema (it starved small-context models).
-            "model": model_defaults.compaction_model,
-            # No `model`: OpenClaw 2026.11.5 runs the flush on the session's own model and
-            # its fallbacks, and rejects the key ("Unrecognized key"), so the gateway would
-            # not start on a config that still carries it.
+            #
+            # No `model`, here or under `memoryFlush`: OpenClaw compacts and flushes on the
+            # session's own model and its fallbacks, and rejects both keys ("Unrecognized key")
+            # — the flush one since 2026.11.5, `compaction.model` since 2026.12.9 — so the
+            # gateway would not start on a config that still carries either.
             "memoryFlush": {
                 "enabled": True,
                 "softThresholdTokens": 10000,

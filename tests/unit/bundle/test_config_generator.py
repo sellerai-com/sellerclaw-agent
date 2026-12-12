@@ -83,7 +83,6 @@ def _sample_providers() -> dict[str, object]:
 def _sample_model_defaults() -> ModelDefaults:
     return ModelDefaults(
         model={"primary": "litellm/u:abc/complex"},
-        compaction_model="litellm/u:abc/simple",
         image_generation_model={"primary": "litellm/u:abc/image"},
         video_generation_model={"primary": "google/veo-3.1-fast-generate-preview"},
         pdf_model={
@@ -401,7 +400,6 @@ def test_generate_openclaw_config_model_defaults_drive_and_omit_media(
         sellerclaw_api_url="http://api/",
         model_defaults=ModelDefaults(
             model={"primary": "litellm/p/complex"},
-            compaction_model="litellm/p/simple",
             image_generation_model=None,
             video_generation_model=None,
             pdf_model=None,
@@ -409,7 +407,6 @@ def test_generate_openclaw_config_model_defaults_drive_and_omit_media(
     )
     defaults = json.loads(raw)["agents"]["defaults"]
     assert defaults["model"] == {"primary": "litellm/p/complex"}
-    assert defaults["compaction"]["model"] == "litellm/p/simple"
     # None blocks are dropped entirely.
     assert "imageGenerationModel" not in defaults
     assert "videoGenerationModel" not in defaults
@@ -799,20 +796,20 @@ def test_generate_openclaw_config_agent_model_comes_from_model_ref(
 def test_generate_openclaw_config_omits_keys_openclaw_retired(
     make_assembled_agent: Callable[..., AssembledAgentConfig],
 ) -> None:
-    """OpenClaw 2026.11.5 rejects ``agents.defaults.heartbeat`` and
-    ``compaction.memoryFlush.model`` ("Unrecognized key"), and the gateway does not start on such a
-    config — so neither is emitted, for the fleet or for any agent. The memory flush itself stays
-    on; it runs on the session's own model now."""
+    """OpenClaw rejects ``agents.defaults.heartbeat`` and ``compaction.memoryFlush.model`` since
+    2026.11.5 and ``compaction.model`` since 2026.12.9 ("Unrecognized key"), and the gateway does not
+    start on such a config — so none is emitted, for the fleet or for any agent. Compaction and the
+    memory flush stay on; both run on the session's own model now."""
     payload = json.loads(_generate(_supervisor_only(make_assembled_agent)))
     defaults = payload["agents"]["defaults"]
 
     assert "heartbeat" not in defaults
     assert defaults["compaction"] == {
-        "model": "litellm/u:abc/simple",
         "memoryFlush": {"enabled": True, "softThresholdTokens": 10000},
     }
     for agent in payload["agents"]["entries"].values():
         assert "heartbeat" not in agent
+        assert "compaction" not in agent
 
 
 @pytest.mark.parametrize(

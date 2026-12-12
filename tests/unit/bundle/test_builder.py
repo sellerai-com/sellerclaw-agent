@@ -137,7 +137,6 @@ def test_defaults_models_derived_from_manifest_llm() -> None:
         "fallbacks": ["google/gemini-3.1-pro-preview"],
     }
     assert defaults["compaction"] == {
-        "model": "litellm/u:5fdc144e/simple",
         "memoryFlush": {"enabled": True, "softThresholdTokens": 10000},
     }
 
@@ -156,16 +155,26 @@ def test_defaults_omit_media_models_when_manifest_omits_them() -> None:
     assert defaults["model"] == {"primary": "litellm/u:5fdc144e/complex"}
 
 
-def test_compaction_falls_back_to_text_primary_when_manifest_omits() -> None:
-    def _drop(llm: dict[str, Any]) -> None:
-        llm.pop("compaction_model")
-        llm.pop("memory_flush_model")
+def _drop_compaction_models(llm: dict[str, Any]) -> None:
+    llm.pop("compaction_model")
+    llm.pop("memory_flush_model")
 
-    compaction = _config_from_llm(_drop)["agents"]["defaults"]["compaction"]
-    assert compaction["model"] == "litellm/u:5fdc144e/complex"
-    # No flush model, with or without one in the manifest: OpenClaw 2026.11.5 runs the flush on
-    # the session's own model and rejects the key.
-    assert compaction["memoryFlush"] == {"enabled": True, "softThresholdTokens": 10000}
+
+@pytest.mark.parametrize(
+    "mutate_llm",
+    [
+        pytest.param(None, id="manifest-names-compaction-models"),
+        pytest.param(_drop_compaction_models, id="manifest-omits-compaction-models"),
+    ],
+)
+def test_compaction_has_no_model_of_its_own(
+    mutate_llm: Callable[[dict[str, Any]], None] | None,
+) -> None:
+    """The manifest's ``compaction_model`` / ``memory_flush_model`` never reach the config:
+    OpenClaw compacts and flushes on the session's own model and rejects both keys
+    (``compaction.memoryFlush.model`` since 2026.11.5, ``compaction.model`` since 2026.12.9)."""
+    compaction = _config_from_llm(mutate_llm)["agents"]["defaults"]["compaction"]
+    assert compaction == {"memoryFlush": {"enabled": True, "softThresholdTokens": 10000}}
 
 
 def test_providers_built_from_manifest_groups() -> None:

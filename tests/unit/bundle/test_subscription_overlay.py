@@ -100,9 +100,9 @@ def test_claude_moves_every_text_role_onto_the_claude_code_cli(tmp_path: Path) -
     defaults = cfg["agents"]["defaults"]
     assert defaults["model"] == {"primary": "anthropic/claude-opus-5-5", "fallbacks": ["anthropic/claude-sonnet-5-5"]}
     assert defaults["utilityModel"] == "anthropic/claude-haiku-5-5"
-    assert defaults["compaction"]["model"] == "anthropic/claude-haiku-5-5"
-    # The memory flush has no model of its own any more (OpenClaw 2026.11.5): it follows the session.
-    assert "model" not in defaults["compaction"]["memoryFlush"]
+    # Compaction and the memory flush have no model of their own (OpenClaw 2026.12.9 / 2026.11.5):
+    # they follow the session, so they run on the plan's main model.
+    assert defaults["compaction"] == {"memoryFlush": {"enabled": True, "softThresholdTokens": 10000}}
     # The runtime is pinned per model — never provider-wide — and covers every candidate.
     assert defaults["models"] == {
         ref: {"agentRuntime": {"id": "claude-cli"}}

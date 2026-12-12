@@ -369,22 +369,21 @@ def build_model_defaults(
     - ``model`` <- ``text_model.primary`` (always present).
     - ``imageGenerationModel`` / ``videoGenerationModel`` / ``pdfModel`` <- the matching
       ``llm.*_model`` block, or ``None`` (key omitted) when the manifest lacks it.
-    - ``compaction`` <- ``compaction_model``, falling back to ``text_model.primary`` when the
-      manifest omits it. The manifest's ``memory_flush_model`` is not mapped: since OpenClaw
-      2026.11.5 the memory flush runs on the session's own model and the key is rejected.
+    - The manifest's ``compaction_model`` and ``memory_flush_model`` are not mapped: OpenClaw
+      compacts and flushes on the session's own model and rejects both keys (the flush one since
+      2026.11.5, ``compaction.model`` since 2026.12.9).
     """
     llm = manifest.llm
     text_primary_ref = _openclaw_model_ref(manifest, llm.text_model["primary"])
     if subscription is not None:
-        # All the agent's text runs on the owner's plan: the default model and compaction (the
-        # memory flush follows the session model). PDF reading stays on credits.
+        # All the agent's text runs on the owner's plan: the default model, and with it compaction
+        # and the memory flush, which follow the session model. PDF reading stays on credits.
         supervisor = subscription.supervisor
         model: dict[str, object] = {"primary": supervisor.primary}
         if supervisor.fallbacks:
             model["fallbacks"] = list(supervisor.fallbacks)
         return ModelDefaults(
             model=model,
-            compaction_model=subscription.utility.primary,
             pdf_model=(
                 _model_block(manifest, llm.pdf_model_primary, llm.pdf_model_fallbacks)
                 if llm.pdf_model_primary is not None
@@ -393,11 +392,6 @@ def build_model_defaults(
         )
     return ModelDefaults(
         model={"primary": text_primary_ref},
-        compaction_model=(
-            _openclaw_model_ref(manifest, llm.compaction_model)
-            if llm.compaction_model is not None
-            else text_primary_ref
-        ),
         image_generation_model=(
             _model_block(manifest, llm.image_model_primary, llm.image_model_fallbacks)
             if llm.image_model_primary is not None
