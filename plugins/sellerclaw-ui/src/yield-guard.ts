@@ -1,6 +1,7 @@
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 
 import { extractTargetFromSessionKey } from "./channel.js";
+import { ANNOUNCE_RUN_ID_PREFIX } from "./completion-run.js";
 import { logDelivery } from "./log.js";
 import { getSharedState } from "./shared-state.js";
 
@@ -20,6 +21,12 @@ import { getSharedState } from "./shared-state.js";
  * Blocked here, the call costs the same one round the failed call did, and the reason the model
  * reads says what to do instead. Only our chat sessions are guarded: a subagent's session may
  * legitimately wait for a message it has not spawned anything for.
+ *
+ * A run the engine itself opened to hand in results (run id ``announce:…``) is left alone too. With
+ * one of several specialists still working, the engine tells the agent in that very prompt to call
+ * ``sessions_yield`` for the rest; blocked, the agent was told two opposite things in one turn. The
+ * engine settles such a call correctly by itself: it waits when something of that batch is still
+ * running and says so when nothing is.
  */
 
 /** What the model reads instead of the engine's subagent-worded error. */
@@ -75,7 +82,7 @@ export function yieldGuardDecision(
   const sessionKey = asString(ctx?.sessionKey);
   // Only our chats; and a call no run can be attributed to is left to the engine to judge.
   if (!sessionKey || !extractTargetFromSessionKey(sessionKey) || !runId) return undefined;
-  if (spawningRuns.has(runId)) return undefined;
+  if (spawningRuns.has(runId) || runId.startsWith(ANNOUNCE_RUN_ID_PREFIX)) return undefined;
   return { block: true, blockReason: NOTHING_TO_WAIT_FOR };
 }
 

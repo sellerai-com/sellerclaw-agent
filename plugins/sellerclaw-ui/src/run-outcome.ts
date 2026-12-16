@@ -298,6 +298,17 @@ export function isAdmissionRaceFailure(errorText: string): boolean {
   return ADMISSION_RACE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+/**
+ * Whether a turn was running when the engine went down and was cut off by that.
+ *
+ * Nothing is wrong with the request, and the cloud words the note under the reply accordingly. Only
+ * the abort of a run already going counts: a message that arrives while the engine is closing is
+ * refused in other words ("Gateway is restarting. Please try again shortly.").
+ */
+export function isCutOffByShutdown(errorText: string): boolean {
+  return /\baborted for restart\b/i.test(errorText ?? "");
+}
+
 /** Test-only: drop all cross-run state so cases cannot leak into each other. */
 export function __resetRunOutcomeState(): void {
   runOutcomes.clear();

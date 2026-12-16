@@ -40,6 +40,10 @@ describe("registerLifecycleHooks", () => {
     const names = registeredHookNames(on);
     // Completion-delivery guard: answer capture, messaging-tool tracker, interception.
     expect(names).toContain("before_tool_call");
+    // Six of them: the misplaced-marker guard, the messaging-tool tracker, the shell's session key,
+    // the yield guard, the switch that keeps the agent reachable while its specialists work, and the
+    // name of the conversation a "for this chat only" note belongs to.
+    expect(on.mock.calls.filter((call) => call[0] === "before_tool_call").length).toBe(6);
     expect(names).toContain("message_sending");
     // Never ``before_agent_finalize``: registering it makes the runtime defer the whole visible
     // reply stream to the end of the run, which is the live-streaming regression it caused once.

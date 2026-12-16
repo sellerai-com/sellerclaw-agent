@@ -378,7 +378,11 @@ def generate_openclaw_config(
                 "userId": str(user_id),
                 "skills": {
                     "triage": {"enabled": True},
-                    "recall": {"enabled": True},
+                    # "always" = also ask for the notes limited to this very conversation
+                    # (``memory_add`` with ``longTerm: false``) at the start of its turns. With the
+                    # default "smart" the plugin stores such notes and never reads them back. One more
+                    # request per owner message; the cloud answers it without an embedding.
+                    "recall": {"enabled": True, "strategy": "always"},
                     # Dream = the plugin's periodic in-conversation memory consolidation. We disable
                     # it: it only runs behind a coarse gate (minHours=24 / minSessions=5), adds
                     # latency/cost to user turns, and still depends on the agent calling write tools.

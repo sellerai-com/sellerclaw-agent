@@ -4,6 +4,7 @@
   "description": "Web chat delivery channel for SellerClaw",
   "kind": "channel",
   "channels": ["sellerclaw-ui"],
+  "contracts": { "gatewayMethodDispatch": ["authenticated-request"] },
   "channelConfigs": {
     "sellerclaw-ui": {
       "label": "SellerClaw UI",

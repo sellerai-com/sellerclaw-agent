@@ -14,10 +14,12 @@ import {
 } from "openclaw/plugin-sdk/agent-harness-runtime";
 
 import { outboundDeliveredSince, resolveSellerclawUiAccount } from "./channel.js";
+import { stopChatRun } from "./engine-stop.js";
 import { logDelivery, logError, logInfo, logWarn } from "./log.js";
 import {
   abortOwnerTurns,
   closeOwnerTurn,
+  markOwnerTurnsStopped,
   openOwnerTurn,
   rememberEngineMessageId,
   replyDeliveredSince,
@@ -27,6 +29,7 @@ import {
   claimContinuation,
   consumeOwnerAbort,
   isAdmissionRaceFailure,
+  isCutOffByShutdown,
   isHumanNeededFailure,
   isTransportTurnFailure,
   markOwnerAbort,
@@ -1155,7 +1158,7 @@ async function startInboundTurn(params: {
     // abort to a normal finish must still clear the mark, or it would silence the next turn's
     // genuine failure.
     const ownerStopMarked = consumeOwnerAbort(sessionKey);
-    if (ownerStopMarked || ownerTurn.abort.signal.aborted) {
+    if (ownerStopMarked || ownerTurn.stopped) {
       resetContinuations(sessionKey);
       return { status: "completed", branch: "owner_stop" };
     }
@@ -1259,7 +1262,7 @@ async function startInboundTurn(params: {
     return { status: "completed", branch: `recovering attempt=${attempt}/${MAX_CONTINUATIONS}` };
   };
 
-  const finishTurn = async (forced?: "failed"): Promise<void> => {
+  const finishTurn = async (forced?: "failed", dispatchError = ""): Promise<void> => {
     // Always finalize via ``turn/end``. If the dispatch produced no parts, open an
     // (empty) turn first so the paired user turn is completed rather than left
     // PROCESSING.
@@ -1267,12 +1270,13 @@ async function startInboundTurn(params: {
     // abort paths reject rather than resolve, and a deliberate stop must not wear an error
     // note. Consuming the mark here also keeps it from leaking into the next turn.
     const { status, branch } = forced
-      ? consumeOwnerAbort(sessionKey) || ownerTurn.abort.signal.aborted
+      ? consumeOwnerAbort(sessionKey) || ownerTurn.stopped
         ? { status: "completed" as const, branch: "owner_stop" }
         : { status: "failed" as const, branch: "dispatch_error" }
       : resolveTurnEnd();
     heldOpenForReask = !forced && pendingUnansweredReask && !partsTurnStarted;
     if (!heldOpenForReask) await ensurePartsTurn();
+    const shutdown = status === "failed" && isCutOffByShutdown(dispatchError);
     // Closing line of the delivery timeline: how many pieces the turn produced, how it ended and
     // how long it ran. One delivery on a multi-minute turn means the owner watched an empty chat;
     // ``branch`` names which end-of-turn rule fired, and is the canary for engine drift — a
@@ -1281,6 +1285,7 @@ async function startInboundTurn(params: {
     logDelivery(
       api,
       `inbound turn ${heldOpenForReask ? "held_open" : status} branch=${branch} ` +
+        `${shutdown ? "reason=shutdown " : ""}` +
         `deliveries=${deliveryCount} suppressed_chars=${suppressedErrorChars} ` +
         `${params.continuationAttempt ? `continuation=${params.continuationAttempt} ` : ""}` +
         `${params.unansweredReasked ? "reasked=true " : ""}` +
@@ -1288,7 +1293,14 @@ async function startInboundTurn(params: {
     );
     if (heldOpenForReask) return;
     try {
-      await postTurnEnd(account, sessionKey, partsMessageId, payload.chat_id, status);
+      await postTurnEnd(
+        account,
+        sessionKey,
+        partsMessageId,
+        payload.chat_id,
+        status,
+        shutdown ? "shutdown" : undefined,
+      );
     } catch (err) {
       logError(api, `sellerclaw-ui: turn-end failed session_key=${sessionKey}: ${String(err)}`);
     }
@@ -1312,7 +1324,7 @@ async function startInboundTurn(params: {
     if (attempt === null && !reask) return;
     pendingContinuationAttempt = null;
     pendingUnansweredReask = false;
-    if (ownerTurn.abort.signal.aborted) return;
+    if (ownerTurn.stopped) return;
     const carryOn = reask && heldOpenForReask;
     const label = reask
       ? "unanswered re-ask"
@@ -1400,7 +1412,7 @@ async function startInboundTurn(params: {
       await finishTurn();
     } catch (err: unknown) {
       logError(api, `sellerclaw-ui: inbound dispatch failed: ${String(err)}`);
-      await finishTurn("failed");
+      await finishTurn("failed", String(err));
     }
   } finally {
     // Free the in-flight slot only after the turn is finalized (turn/end posted or
@@ -1551,15 +1563,19 @@ interface AbortPayload {
 
 /**
  * Stop route: the cloud forwards a user "stop" here when it wants the in-flight
- * OpenClaw reply aborted. Every turn open in the chat is aborted — a message still waiting in the
- * engine's queue or for its step in the running turn is dropped there — and then the active
- * embedded run for the chat's session key. Idempotent — nothing in flight is a benign no-op.
+ * OpenClaw reply aborted. The engine's own stop goes first (see ``stopChatRun``): it cancels the
+ * chat's run, what waits behind it and the specialists the run started. Then every turn still open
+ * in the chat is aborted, so a message waiting in the engine's queue or for its step in the running
+ * turn is dropped there. Idempotent — nothing in flight is a benign no-op.
  */
 export function registerAbortRoute(api: OpenClawPluginApi): void {
   api.registerHttpRoute({
     // Gateway-authenticated like the inbound route (see registerInboundRoute).
     path: "/api/channels/sellerclaw-ui/abort",
     auth: "gateway",
+    // ``chat.abort`` stops a run only for the connection that started it or for an operator with
+    // full rights; the run was started by another request, so this one has to be the latter.
+    gatewayRuntimeScopeSurface: SUPERVISOR_TURN_SCOPE_SURFACE,
     handler: async (req, res) => {
       const readResult = await readJsonWebhookBodyOrReject({ req, res });
       if (
@@ -1585,32 +1601,42 @@ export function registerAbortRoute(api: OpenClawPluginApi): void {
       }
 
       const sessionKey = `agent:${payload.agent_id}:sellerclaw-ui:direct:${payload.chat_id}`;
-      // The chat's open turns first: a message waiting in the engine's queue runs the moment the
-      // active run ends, so it has to be cancelled before that run is aborted.
-      const stoppedTurns = abortOwnerTurns(payload.chat_id);
+      markOwnerTurnsStopped(payload.chat_id);
       const sessionId = resolveActiveEmbeddedRunSessionId(sessionKey);
-      if (sessionId) {
-        // Record the stop before aborting: the run unwinds into the same terminal state as a
-        // run-budget death and delivers the same engine failure notice, and ``agent_end`` cannot
-        // tell the two apart. We can, because we are the ones causing this one — and a stop must
-        // neither show an error nor resume itself. Marked only when a run was actually aborted,
-        // so a no-op stop leaves nothing behind to silence a later, genuine failure.
-        markOwnerAbort(sessionKey);
-        abortAgentHarnessRun(sessionId);
-        logInfo(
-          api,
-          `sellerclaw-ui: abort run session_key=${sessionKey} session_id=${sessionId} ` +
-            `turns=${stoppedTurns}`,
-        );
-      } else {
-        logInfo(
-          api,
-          `sellerclaw-ui: abort (no active run) session_key=${sessionKey} turns=${stoppedTurns}`,
-        );
+      // Record the stop before aborting: the run unwinds into the same terminal state as a
+      // run-budget death and delivers the same engine failure notice, and ``agent_end`` cannot
+      // tell the two apart. We can, because we are the ones causing this one — and a stop must
+      // neither show an error nor resume itself. Marked only when a run is actually there to
+      // abort, so a no-op stop leaves nothing behind to silence a later, genuine failure.
+      if (sessionId) markOwnerAbort(sessionKey);
+      // The engine before our own signals: it finds the specialists to cancel through the run that
+      // spawned them, and a run our signal had already ended would leave it nothing to go by.
+      // Its check of the caller has to outlast the request, or a client that hung up mid-way
+      // would leave the specialists running.
+      const releaseAuthority = holdRouteScopeAuthorityForTurn();
+      const startedAt = Date.now();
+      let engine: Awaited<ReturnType<typeof stopChatRun>>;
+      try {
+        engine = await stopChatRun(api, sessionKey);
+      } finally {
+        releaseAuthority();
       }
+      const stoppedTurns = abortOwnerTurns(payload.chat_id);
+      // The run alone, as before, when the engine's stop did not reach it.
+      if (sessionId && engine !== "stopped") abortAgentHarnessRun(sessionId);
+      logDelivery(
+        api,
+        `stop engine=${engine} turns=${stoppedTurns} active_run=${Boolean(sessionId)} ` +
+          `took=${Date.now() - startedAt}ms session_key=${sessionKey}`,
+      );
 
       res.statusCode = 202;
-      res.end(JSON.stringify({ ok: true, aborted: Boolean(sessionId) || stoppedTurns > 0 }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          aborted: engine === "stopped" || Boolean(sessionId) || stoppedTurns > 0,
+        }),
+      );
       return true;
     },
   });

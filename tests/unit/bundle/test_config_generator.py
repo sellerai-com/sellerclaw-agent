@@ -616,7 +616,8 @@ def test_generate_openclaw_config_memory_enabled_wires_mem0_platform_plugin(
     assert entry["config"]["baseUrl"] == "http://api/agent/mem0"
     assert entry["config"]["apiKey"] == _AGENT_API_KEY
     assert entry["config"]["userId"] == str(_USER_ID)
-    assert entry["config"]["skills"]["recall"]["enabled"] is True
+    # "always": the plugin also reads back the notes the owner limited to the conversation at hand.
+    assert entry["config"]["skills"]["recall"] == {"enabled": True, "strategy": "always"}
     # Dream (periodic in-conversation consolidation) is off — capture is done cloud-side instead.
     assert entry["config"]["skills"]["dream"]["enabled"] is False
     # Path-loaded (non-bundled) plugin: opt into conversation-access hooks so the agent_end

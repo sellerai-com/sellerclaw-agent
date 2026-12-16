@@ -31,6 +31,19 @@ declare module "openclaw/plugin-sdk/plugin-runtime" {
     | undefined;
 }
 
+declare module "openclaw/plugin-sdk/gateway-method-runtime" {
+  /**
+   * Calls a gateway RPC method in process, with the rights of the HTTP request being handled. Only
+   * for a plugin whose manifest declares ``contracts.gatewayMethodDispatch``, and only inside one of
+   * its gateway-authenticated routes; anywhere else it throws.
+   */
+  export function dispatchGatewayMethod(
+    method: string,
+    params: Record<string, unknown>,
+    options?: { expectFinal?: boolean; timeoutMs?: number },
+  ): Promise<{ ok: boolean; payload?: unknown; error?: { code?: string; message?: string } }>;
+}
+
 declare module "openclaw/plugin-sdk/channel-inbound" {
   export function dispatchInboundDirectDmWithRuntime(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

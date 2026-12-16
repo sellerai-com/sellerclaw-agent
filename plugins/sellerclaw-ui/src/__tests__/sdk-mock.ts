@@ -78,6 +78,12 @@ vi.mock("openclaw/plugin-sdk/plugin-runtime", () => ({
   getPluginRuntimeGatewayRequestScope: vi.fn(() => undefined),
 }));
 
+// The engine's own methods, called from our routes (``engine-stop.ts``). By default the engine has
+// nothing to stop; tests that care override it.
+vi.mock("openclaw/plugin-sdk/gateway-method-runtime", () => ({
+  dispatchGatewayMethod: vi.fn(async () => ({ ok: true, payload: { ok: true, aborted: false } })),
+}));
+
 // Building blocks our local ``inbound-reply-with-reasoning`` composes. The plugin imports that
 // module at load time, so every test file that loads the plugin needs these specifiers to resolve
 // (they only exist inside the OpenClaw container at runtime). Tests that actually exercise the

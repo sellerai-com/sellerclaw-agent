@@ -3,9 +3,12 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 import { registerBackgroundHandinRelay } from "./background-handin.js";
 import { registerCompletionDeliveryGuard } from "./completion-delivery.js";
 import { registerCompletionTurnHandinReport } from "./completion-turn-handin.js";
+import { registerConversationNotes } from "./conversation-notes.js";
+import { registerConversationSpawn } from "./conversation-spawn.js";
 import { registerCronSyncHooks } from "./cron-sync.js";
 import { registerGoalBrief } from "./goal-brief.js";
 import { logWarn } from "./log.js";
+import { registerOwnerNoteGuard } from "./owner-note-guard.js";
 import { registerReasoningRelay } from "./reasoning-relay.js";
 import { getSharedState } from "./shared-state.js";
 import { registerRunOutcomeTracker } from "./run-outcome.js";
@@ -59,12 +62,15 @@ export function registerLifecycleHooks(api: OpenClawPluginApi): void {
   // Warn level on purpose: the bundle ships `logging.level: "warn"`, and this line is the
   // liveness signal — its absence from a session's logs is how the next silent death gets seen.
   logWarn(api, `sellerclaw-ui: lifecycle hooks registered (pass #${passCounter.value})`);
+  registerOwnerNoteGuard(api);
   registerCompletionDeliveryGuard(api);
   registerRunOutcomeTracker(api);
   registerReasoningRelay(api);
   registerLiveThinkingStream(api);
   registerSessionEnv(api);
   registerYieldGuard(api);
+  registerConversationSpawn(api);
+  registerConversationNotes(api);
   registerBackgroundHandinRelay(api);
   registerCompletionTurnHandinReport(api);
   registerCronSyncHooks(api);

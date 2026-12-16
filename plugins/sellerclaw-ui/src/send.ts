@@ -443,10 +443,13 @@ export async function postTurnEnd(
   messageId: string,
   chatId: string | null,
   status: "completed" | "failed" = "completed",
+  /** Why it failed, when that is not the request's fault. A cloud that does not know it ignores it. */
+  reason?: "shutdown",
 ): Promise<void> {
   await postTurnRequest(account, `${TURN_PATH}/${messageId}/end`, {
     session_key: sessionKey,
     status,
+    ...(reason ? { reason } : {}),
     ...(chatId ? { chat_id: chatId } : {}),
   });
 }

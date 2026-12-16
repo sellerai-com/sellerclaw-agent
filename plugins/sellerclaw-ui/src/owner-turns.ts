@@ -20,6 +20,11 @@ export interface OwnerTurn {
   questionId: string;
   /** Aborted by the owner's stop; handed to the engine so it drops the message wherever it waits. */
   abort: AbortController;
+  /**
+   * The owner pressed stop. Set before anything is aborted: the engine's own stop ends the run
+   * ahead of ``abort``, and a turn that did not know why its run ended would ask the agent again.
+   */
+  stopped: boolean;
 }
 
 const openTurns = getSharedState("owner-turns:open", () => new Map<string, Set<OwnerTurn>>());
@@ -52,7 +57,12 @@ function forgetOld<T>(entries: Map<string, T>, at: (value: T) => number, now: nu
 }
 
 export function openOwnerTurn(chatId: string, questionId: string): OwnerTurn {
-  const turn: OwnerTurn = { chatId, questionId, abort: new AbortController() };
+  const turn: OwnerTurn = {
+    chatId,
+    questionId,
+    abort: new AbortController(),
+    stopped: false,
+  };
   const turns = openTurns.get(chatId) ?? new Set<OwnerTurn>();
   turns.add(turn);
   openTurns.set(chatId, turns);
@@ -66,8 +76,14 @@ export function closeOwnerTurn(turn: OwnerTurn): void {
   if (turns.size === 0) openTurns.delete(turn.chatId);
 }
 
+/** The owner's stop has arrived: every turn open in the chat ends as a stop, however its run does. */
+export function markOwnerTurnsStopped(chatId: string): void {
+  for (const turn of openTurns.get(chatId) ?? []) turn.stopped = true;
+}
+
 /** The owner's stop: abort every turn open in the chat. Returns how many there were. */
 export function abortOwnerTurns(chatId: string): number {
+  markOwnerTurnsStopped(chatId);
   const turns = openTurns.get(chatId);
   if (!turns) return 0;
   for (const turn of turns) turn.abort.abort();

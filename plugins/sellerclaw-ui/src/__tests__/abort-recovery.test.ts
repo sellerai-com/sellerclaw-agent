@@ -190,6 +190,65 @@ async function runTurn(
   };
 }
 
+/** Bodies of the ``turn/end`` posts of one turn. */
+function endBodies(turn: TurnResult): Array<Record<string, unknown>> {
+  return turn.fetchMock.mock.calls
+    .filter((c) => /\/internal\/openclaw\/turn\/[0-9a-f-]+\/end$/.test(String(c[0])))
+    .map((c) => JSON.parse(String((c[1] as RequestInit).body)) as Record<string, unknown>);
+}
+
+describe("a turn the engine's shutdown cut off", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetRunOutcomeState();
+    __resetOwnerTurns();
+    __resetOutboundDeliveries();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("tells the cloud so when the run is aborted for the restart", async () => {
+    const { api, routes } = buildHarness();
+    registerInboundRoute(api);
+
+    const turn = await runTurn(api, routes, async () => {
+      throw new Error("AbortError: agent run aborted for restart");
+    });
+
+    expect(endBodies(turn)).toHaveLength(1);
+    expect(endBodies(turn)[0]).toMatchObject({ status: "failed", reason: "shutdown" });
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names no reason for a message the closing engine never took", async () => {
+    const { api, routes } = buildHarness();
+    registerInboundRoute(api);
+
+    const turn = await runTurn(api, routes, async () => {
+      throw new Error("GatewayDrainingError: Gateway is draining");
+    });
+
+    expect(endBodies(turn)[0]).toMatchObject({ status: "failed" });
+    expect(endBodies(turn)[0]).not.toHaveProperty("reason");
+  });
+
+  it("names no reason for a run that failed by itself", async () => {
+    const { api, routes } = buildHarness();
+    registerInboundRoute(api);
+
+    const turn = await runTurn(api, routes, async () => {
+      throw new Error("session store is corrupt");
+    });
+
+    expect(endBodies(turn)[0]).toMatchObject({ status: "failed" });
+    expect(endBodies(turn)[0]).not.toHaveProperty("reason");
+  });
+});
+
 /** Deliver the engine's failure notice the way an aborted run does: as the final payload. */
 const deliverTimeoutNotice = async (deliver: DeliverFn): Promise<void> => {
   await deliver({ text: TIMEOUT_NOTICE, isError: true }, { kind: "final" });

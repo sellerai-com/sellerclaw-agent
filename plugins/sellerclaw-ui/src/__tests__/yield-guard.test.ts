@@ -47,6 +47,19 @@ describe("yieldGuardDecision", () => {
       expected: undefined,
     },
     {
+      // One of two specialists has finished: the engine's own prompt says to yield for the other.
+      name: "lets a run the engine opened for partial results wait on the rest",
+      before: [],
+      call: { toolName: "sessions_yield", runId: "announce:requester-settle:abc" },
+      expected: undefined,
+    },
+    {
+      name: "lets a run the engine opened for one result wait",
+      before: [],
+      call: { toolName: "sessions_yield", runId: "announce:v1:abc" },
+      expected: undefined,
+    },
+    {
       name: "leaves a subagent session to the engine",
       before: [],
       call: { toolName: "sessions_yield", runId: "run-3", sessionKey: SUBAGENT_SESSION },
