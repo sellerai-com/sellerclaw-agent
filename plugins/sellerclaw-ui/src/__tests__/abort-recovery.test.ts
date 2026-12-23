@@ -60,6 +60,35 @@ const CHAT_ID = "b76fd17a-dfc2-49cd-94cf-1d1b3ffc889b";
 const SESSION_KEY = `agent:supervisor:sellerclaw-ui:direct:${CHAT_ID}`;
 const TIMEOUT_NOTICE = "LLM request timed out.";
 
+/**
+ * The engine's whole output once the model kept answering 502 through its own retries (local
+ * agent on OpenClaw 2026.12.17, LiteLLM stopped, 2026-12-22). The model failure is answered, not
+ * thrown, so ``agent_end`` still reports the run a success.
+ */
+const MODEL_FAILURE_NOTICE = "⚠️ The AI service is having trouble. Please try again in a moment.";
+
+/** What the engine appends beside an answer when a tool call of the run failed. */
+const TOOL_WARNING = "⚠️ web_fetch failed (503)";
+
+/** The run's transcript as ``agent_end`` carries it, down to what the end-of-turn rule reads. */
+type Transcript = Array<{ role: string; stopReason?: string; errorMessage?: string }>;
+
+/** The agent wrote, ran a tool, and its next model call failed for good. */
+const MODEL_FAILED_AFTER_TOOL: Transcript = [
+  { role: "user" },
+  { role: "assistant", stopReason: "toolUse" },
+  { role: "toolResult" },
+  { role: "assistant", stopReason: "error", errorMessage: "502 Bad Gateway" },
+];
+
+/** The agent wrote, ran a tool that failed, and finished its answer. */
+const ANSWERED_AFTER_TOOL: Transcript = [
+  { role: "user" },
+  { role: "assistant", stopReason: "toolUse" },
+  { role: "toolResult" },
+  { role: "assistant", stopReason: "stop" },
+];
+
 const CONFIG = {
   channels: {
     "sellerclaw-ui": {
@@ -103,12 +132,17 @@ function handlerFor(
  */
 function reportRunEnd(
   hooks: Map<string, HookHandler>,
-  outcome: { success: boolean; error?: string; runId?: string },
+  outcome: { success: boolean; error?: string; runId?: string; messages?: Transcript },
 ): void {
   const handler = hooks.get("agent_end");
   if (!handler) throw new Error("agent_end hook not registered");
   handler(
-    { runId: outcome.runId ?? "run-1", success: outcome.success, error: outcome.error },
+    {
+      runId: outcome.runId ?? "run-1",
+      success: outcome.success,
+      error: outcome.error,
+      messages: outcome.messages,
+    },
     { sessionKey: SESSION_KEY },
   );
 }
@@ -117,6 +151,8 @@ interface TurnResult {
   fetchMock: ReturnType<typeof vi.fn>;
   endStatuses: () => string[];
   partTexts: () => string[];
+  /** Text streamed block by block: the cloud keeps it as the reply when no final commits one. */
+  previewTexts: () => string[];
   continuationPrompts: () => string[];
   /** Prompts of the turns that asked the agent again for a reply the owner never got. */
   reaskPrompts: () => string[];
@@ -173,6 +209,8 @@ async function runTurn(
       bodiesFor(/\/internal\/openclaw\/turn\/[0-9a-f-]+\/part$/)
         .filter((b) => b.kind === "text")
         .map((b) => String(b.text ?? "")),
+    previewTexts: () =>
+      bodiesFor(/\/internal\/openclaw\/turn\/[0-9a-f-]+\/preview$/).map((b) => String(b.text ?? "")),
     continuationPrompts: () =>
       dispatchMock.mock.calls
         .map((c) => String((c[0] as { rawBody?: unknown }).rawBody ?? ""))
@@ -439,7 +477,23 @@ describe("aborted turn recovery", () => {
     expect(turn.partTexts().join("")).not.toContain(TIMEOUT_NOTICE);
   });
 
-  it("keeps a successful turn completed when the engine appends a tool-failure warning", async () => {
+  it.each([
+    { name: "no transcript", messages: undefined },
+    { name: "a transcript whose answer ended normally", messages: ANSWERED_AFTER_TOOL },
+    {
+      // The model failed once and the engine's retry got the answer: the run's last word is the
+      // answer, not the failure.
+      name: "a model failure the engine's retry recovered from",
+      messages: [
+        { role: "user" },
+        { role: "assistant", stopReason: "error", errorMessage: "502 Bad Gateway" },
+        { role: "assistant", stopReason: "stop" },
+      ],
+    },
+    { name: "an incognito session's empty transcript", messages: [] },
+  ])("keeps a successful turn completed beside a tool-failure warning, with $name", async ({
+    messages,
+  }) => {
     const { api, routes, hooks } = buildHarness();
     registerRunOutcomeTracker(api);
     registerInboundRoute(api);
@@ -448,14 +502,62 @@ describe("aborted turn recovery", () => {
       // A mid-turn tool failure makes the engine push an ``isError`` warning payload BESIDE
       // the real answer of a run that ends successfully. That must not read as a failed turn.
       await deliver({ text: "Вот ответ." }, { kind: "final", assistantMessageIndex: 2 });
-      reportRunEnd(hooks, { success: true });
-      await deliver({ text: "⚠️ web_fetch failed (503)", isError: true }, { kind: "final" });
+      reportRunEnd(hooks, { success: true, messages });
+      await deliver({ text: TOOL_WARNING, isError: true }, { kind: "final" });
     });
 
     await vi.waitFor(() => expect(turn.endStatuses()).toEqual(["completed"]));
-    expect(turn.partTexts().join("")).toContain("Вот ответ.");
-    expect(turn.partTexts().join("")).not.toContain("web_fetch failed");
+    expect(turn.partTexts()).toEqual(["Вот ответ."]);
     expect(turn.continuationPrompts()).toHaveLength(0);
+    expect(turn.reaskPrompts()).toHaveLength(0);
+  });
+
+  it.each([
+    {
+      // The 2026-12-22 local case: "starting the check, running the command." streamed, the
+      // command ran, and every model call after it answered 502 until the engine gave up.
+      name: "streamed",
+      write: (deliver: DeliverFn) =>
+        deliver({ text: "Начинаю проверку, запускаю команду." }, { kind: "block" }),
+      ends: ["failed"],
+      shown: (turn: TurnResult) => turn.previewTexts(),
+    },
+    {
+      name: "sent with the message tool",
+      write: () =>
+        deliverTextToChat(
+          resolveSellerclawUiAccount(CONFIG as never),
+          SESSION_KEY,
+          "Начинаю проверку, запускаю команду.",
+        ),
+      // The ``message`` send closes a turn of its own; the dispatch's turn carries the error.
+      ends: ["completed", "failed"],
+      shown: (turn: TurnResult) => turn.partTexts(),
+    },
+  ])("surfaces a model failure after part of the answer was $name", async ({
+    write,
+    ends,
+    shown,
+  }) => {
+    const { api, routes, hooks } = buildHarness();
+    registerRunOutcomeTracker(api);
+    registerInboundRoute(api);
+
+    const turn = await runTurn(api, routes, async (deliver) => {
+      await write(deliver);
+      reportRunEnd(hooks, { success: true, messages: MODEL_FAILED_AFTER_TOOL });
+      await deliver({ text: MODEL_FAILURE_NOTICE, isError: true }, { kind: "final" });
+    });
+
+    // Closed as done, the owner was left with the fragment and no sign the rest never came.
+    await vi.waitFor(() => expect(turn.endStatuses()).toEqual(ends));
+    // The fragment stays, and the engine's wording stays out: the cloud's error note speaks.
+    expect(shown(turn)).toEqual(["Начинаю проверку, запускаю команду."]);
+    expect([...turn.partTexts(), ...turn.previewTexts()].join("")).not.toContain("AI service");
+    // One error note with its retry, not a resume or a re-ask behind the owner's back.
+    expect(turn.continuationPrompts()).toHaveLength(0);
+    expect(turn.reaskPrompts()).toHaveLength(0);
+    expect(dispatchMock).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces a successful run whose only product was an error text", async () => {
@@ -588,6 +690,14 @@ describe("owner message left unanswered", () => {
         await deliver({ text: YIELD_WARNING, isError: true }, { kind: "final" });
       },
     },
+    {
+      // A model back by the time of the re-ask answers it: the failure never reaches the owner.
+      name: "the model failed until the engine's own retries ran out",
+      run: async (deliver: DeliverFn, hooks: Map<string, HookHandler>) => {
+        reportRunEnd(hooks, { success: true, messages: MODEL_FAILED_AFTER_TOOL });
+        await deliver({ text: MODEL_FAILURE_NOTICE, isError: true }, { kind: "final" });
+      },
+    },
   ])("asks the agent again when $name", async ({ run }) => {
     const { api, routes, hooks } = buildHarness();
     registerRunOutcomeTracker(api);
@@ -662,33 +772,77 @@ describe("owner message left unanswered", () => {
     ]);
   });
 
-  it.each([
-    {
-      // "Don't reply to this" — the agent stays silent, is told nothing arrived, and stays silent
-      // again. That is its answer, not a failure: no error note, and no third ask.
-      name: "a run that chose silence twice",
-      run: async (_deliver: DeliverFn, hooks: Map<string, HookHandler>) => {
-        reportRunEnd(hooks, { success: true });
-      },
-    },
-    {
-      name: "a finished run whose only output twice was a tool-failure warning",
-      run: async (deliver: DeliverFn, hooks: Map<string, HookHandler>) => {
-        reportRunEnd(hooks, { success: true });
-        await deliver({ text: YIELD_WARNING, isError: true }, { kind: "final" });
-      },
-    },
-  ])("closes quietly after asking once, for $name", async ({ run }) => {
+  it("closes quietly after asking once, for a run that chose silence twice", async () => {
     const { api, routes, hooks } = buildHarness();
     registerRunOutcomeTracker(api);
     registerInboundRoute(api);
-    dispatchMock.mockImplementation(async (arg: { deliver: DeliverFn }) => run(arg.deliver, hooks));
+    // "Don't reply to this" — the agent stays silent, is told nothing arrived, and stays silent
+    // again. That is its answer, not a failure: no error note, and no third ask.
+    dispatchMock.mockImplementation(async () => {
+      reportRunEnd(hooks, { success: true });
+    });
 
     const turn = await runTurn(api, routes);
 
     await vi.waitFor(() => expect(turn.endStatuses()).toEqual(["completed"]));
     expect(turn.reaskPrompts()).toHaveLength(1);
     expect(dispatchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes quietly when the re-asked run chooses silence after the model came back", async () => {
+    const { api, routes, hooks } = buildHarness();
+    registerRunOutcomeTracker(api);
+    registerInboundRoute(api);
+    // Only the re-asked run's own ending counts: it ran, was told nothing arrived and said nothing
+    // — the first run's failure is not reported on its behalf.
+    dispatchMock
+      .mockImplementationOnce(async (arg: { deliver: DeliverFn }) => {
+        reportRunEnd(hooks, { success: true, messages: MODEL_FAILED_AFTER_TOOL });
+        await arg.deliver({ text: MODEL_FAILURE_NOTICE, isError: true }, { kind: "final" });
+      })
+      .mockImplementationOnce(async () => {
+        reportRunEnd(hooks, { success: true });
+      });
+
+    const turn = await runTurn(api, routes);
+
+    await vi.waitFor(() => expect(turn.endStatuses()).toEqual(["completed"]));
+    expect(turn.reaskPrompts()).toHaveLength(1);
+    expect(turn.partTexts()).toEqual([]);
+  });
+
+  it.each([
+    {
+      // The 2026-12-22 local case: the model answered 502 through both runs. Closed quietly, as it
+      // was, the owner saw neither a reply nor an error.
+      name: "the model failed in both runs",
+      notice: MODEL_FAILURE_NOTICE,
+      messages: MODEL_FAILED_AFTER_TOOL,
+    },
+    {
+      // A tool failed in both runs and nothing reached the owner: something did break, so the
+      // owner gets the error note and its retry rather than silence.
+      name: "a tool-failure warning was all both runs left",
+      notice: YIELD_WARNING,
+      messages: ANSWERED_AFTER_TOOL,
+    },
+  ])("surfaces the failure after asking once, when $name", async ({ notice, messages }) => {
+    const { api, routes, hooks } = buildHarness();
+    registerRunOutcomeTracker(api);
+    registerInboundRoute(api);
+    dispatchMock.mockImplementation(async (arg: { deliver: DeliverFn }) => {
+      reportRunEnd(hooks, { success: true, messages });
+      await arg.deliver({ text: notice, isError: true }, { kind: "final" });
+    });
+
+    const turn = await runTurn(api, routes);
+
+    await vi.waitFor(() => expect(turn.endStatuses()).toEqual(["failed"]));
+    expect(turn.reaskPrompts()).toHaveLength(1);
+    expect(turn.continuationPrompts()).toHaveLength(0);
+    expect(dispatchMock).toHaveBeenCalledTimes(2);
+    // The engine's wording stays out of the chat; the cloud's error note speaks for it.
+    expect(turn.partTexts()).toEqual([]);
   });
 
   /** The owner message the turn answers, as the cloud sends it. */

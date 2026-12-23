@@ -213,7 +213,7 @@ describe("run-outcome state across module re-instantiation", () => {
     const readerPass = await import("../run-outcome.js");
     const outcome = readerPass.readRunOutcome(SESSION_KEY);
 
-    expect(outcome).toEqual({ success: false, hasError: true });
+    expect(outcome).toEqual({ success: false, hasError: true, modelFailed: false });
   });
 
   it("carries an owner stop across instances", async () => {

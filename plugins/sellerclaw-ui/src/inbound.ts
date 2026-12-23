@@ -617,9 +617,9 @@ async function startInboundTurn(params: {
   /**
    * The engine's own wording of the failure, kept for {@link classifyTurnFailure}.
    *
-   * It is the only description of *why* the run died that reaches this turn: on the deployed
-   * runtime a gateway-scope plugin takes no part in the agent run's hooks, so ``agent_end``
-   * (and with it {@link readRunOutcome}) never fires for us.
+   * The only description of *why* the run died that is sure to reach this turn: ``agent_end``
+   * (and with it {@link readRunOutcome}) is fire-and-forget, and on older runtimes a
+   * gateway-scope plugin took no part in the agent run's hooks at all (on 2026.12.17 it does).
    */
   let lastErrorFinalText = "";
   /**
@@ -1128,7 +1128,8 @@ async function startInboundTurn(params: {
    * engine hand us a failure notice instead of an answer.
    *
    *  - an answer reached them → an ordinary turn (a tool-failure warning riding beside it is
-   *    withheld);
+   *    withheld) — unless the model itself failed after it, which leaves them a fragment of the
+   *    answer: ``failed``, the fragment kept and the error note under it;
    *  - nothing reached them and the run ended on its own — the silent token, a yield, a failed
    *    tool call with only the engine's warning to show for it → ask again, once, and let that
    *    answer land in this turn's message (``heldOpenForReask``). The owner wrote to the agent;
@@ -1143,11 +1144,12 @@ async function startInboundTurn(params: {
    *    reply of its own below this message (``continueRunningTurnsBelow``). A
    *    message the engine queued behind that run instead is judged like any other, once its own
    *    run is over (see ``waitForQueuedRun``);
-   *  - silent again after being asked → closed quietly: the agent chose it knowing nothing had
-   *    arrived, and an error note would report a failure that never happened;
+   *  - silent again after being asked, with no failure notice from the engine → closed quietly:
+   *    the agent chose it knowing nothing had arrived, and an error note would report a failure
+   *    that never happened;
    *  - anything else — a failure family that needs a human (billing, auth, rate limit), attempts
-   *    spent, or an unrecognised failure after the owner already had something (or after the
-   *    re-ask) → ``failed``, so the owner is told rather than left with silence.
+   *    spent, an unrecognised failure after the owner already had something, or a failure notice
+   *    again after the re-ask → ``failed``, so the owner is told rather than left with silence.
    *
    * A ``completed`` end with no parts is the cloud's "release the paired user message" marker
    * and leaves no bubble behind; ``failed`` keeps any partial text and attaches the retryable
@@ -1173,11 +1175,15 @@ async function startInboundTurn(params: {
     /**
      * Ask the agent again for the reply the owner did not get — once per owner message.
      *
-     * What a second silence means depends on how the run ended. One that finished on its own,
-     * told outright that nothing reached the owner, chose silence again — the owner may well have
-     * asked for it ("don't reply to this") — and an error note would report a failure that never
-     * happened, so the turn closes quietly. One that cannot be vouched for (an unrecognised engine
-     * failure with no verdict) surfaces as ``failed``: that is the owner's only sign it broke.
+     * What a second silence means depends on what the run left behind. One that ended with
+     * nothing at all, told outright that nothing reached the owner, chose silence again — the
+     * owner may well have asked for it ("don't reply to this") — and an error note would report a
+     * failure that never happened, so the turn closes quietly. One that left an engine failure
+     * notice instead surfaces as ``failed``: something did break, twice, and the error note with
+     * its retry is the owner's only sign of it. That holds even when the runtime reported the run
+     * a success — a model that kept answering 502 until the engine's own retries ran out ends
+     * exactly that way, and closing it quietly left the owner with neither a reply nor an error
+     * (local agent, 2026-12-22).
      */
     const askAgain = (
       branchWhenSpent: string,
@@ -1208,17 +1214,16 @@ async function startInboundTurn(params: {
      * ``branchWhenRefused`` names why we did not recover, so the delivery timeline still says
      * which rule fired. ``runEndedOnItsOwn`` marks the verdicts where the notice may be no more
      * than a tool-failure warning beside a silent answer: that silence is asked again, like any
-     * other, unless the notice names a failure only a person can fix. ``silenceChosen`` says the
-     * run is known to have finished normally, so a repeat silence was the agent's choice.
+     * other, unless the notice names a failure only a person can fix. Never as chosen silence:
+     * every run that reaches here left a failure notice, so a second one is surfaced.
      */
     const recoverIfTransport = (
       branchWhenRefused: string,
       runEndedOnItsOwn: boolean,
-      silenceChosen = false,
     ): { status: "completed" | "failed"; branch: string } => {
       if (!isTransportTurnFailure(lastErrorFinalText)) {
         if (runEndedOnItsOwn && !ownerAnswered && !isHumanNeededFailure(lastErrorFinalText)) {
-          return askAgain(branchWhenRefused, silenceChosen);
+          return askAgain(branchWhenRefused, false);
         }
         return { status: "failed", branch: branchWhenRefused };
       }
@@ -1244,13 +1249,20 @@ async function startInboundTurn(params: {
       // too). With an answer in front of the owner — streamed here, or sent with the ``message``
       // tool — the turn is a success: the suppressed warning costs them an engine-worded
       // "⚠️ tool failed" line, which the agent's own text covers. With nothing in front of them,
-      // the warning was all the run left: a silent answer is asked again, and a failure only a
-      // person can fix (a mid-turn rate limit that ate the reply) is surfaced.
+      // the notice was all the run left: a silent answer is asked again, and a failure only a
+      // person can fix (a mid-turn rate limit that ate the reply) is surfaced. "Success" does not
+      // vouch for the notice being a mere warning: a model failure that is answered, not thrown —
+      // a provider still returning 502 after the engine's own retries — ends the run the same way.
+      // The transcript tells them apart (``modelFailed``). A model that failed after part of the
+      // answer was out leaves the owner a fragment — "starting the check…" and nothing after it —
+      // under a turn marked done: ``failed`` keeps that fragment and puts the error note with its
+      // retry under it (local agent, LiteLLM stopped during a tool call, 2026-12-22).
       if (ownerAnswered) {
+        if (outcome.modelFailed) return { status: "failed", branch: "failed_model_after_partial" };
         resetContinuations(sessionKey);
         return { status: "completed", branch: "completed_warning_suppressed" };
       }
-      return recoverIfTransport("failed_error_family", true, true);
+      return recoverIfTransport("failed_error_family", true);
     }
     // An error family the runtime did attribute. Most of these need a human (billing, auth,
     // quota), but a provider connection that died mid-answer lands here too and is worth one

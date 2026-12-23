@@ -64,6 +64,19 @@ export interface RunOutcome {
    * deliberate: drift degrades self-recovery to today's behaviour, not to a retry loop.
    */
   hasError: boolean;
+  /**
+   * Whether the run's last model call failed: the final assistant message of ``agent_end``'s
+   * transcript stopped with ``stopReason: "error"``.
+   *
+   * ``success`` cannot say this. A provider failure the model client *answers* rather than throws
+   * — a gateway still returning 502 after the engine's own retries ran out (eight on 2026.12.17) —
+   * ends the run as a success, with the engine's failure notice as its last payload. That notice
+   * is shaped like the tool-failure warning a finished answer may carry (``isError``, no
+   * ``failure`` field: the engine sets that only for rate-limit, billing and sign-in causes), so
+   * the transcript is what tells the two apart: a tool warning rides beside an assistant message
+   * that ended normally.
+   */
+  modelFailed: boolean;
 }
 
 interface StoredRunOutcome extends RunOutcome {
@@ -102,6 +115,18 @@ interface AgentEndEvent {
   runId?: unknown;
   success?: unknown;
   error?: unknown;
+  /** The run's transcript; empty for an incognito session, which the runtime strips. */
+  messages?: unknown;
+}
+
+/** Whether the transcript's last assistant message is a failed model call. */
+function lastModelCallFailed(messages: unknown): boolean {
+  if (!Array.isArray(messages)) return false;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index] as { role?: unknown; stopReason?: unknown } | null;
+    if (message?.role === "assistant") return message.stopReason === "error";
+  }
+  return false;
 }
 
 interface HookContext {
@@ -134,6 +159,7 @@ export function registerRunOutcomeTracker(api: OpenClawPluginApi): void {
     runOutcomes.set(sessionKey, {
       success: event?.success === true,
       hasError: asString(event?.error).trim().length > 0,
+      modelFailed: lastModelCallFailed(event?.messages),
       expiresAt: Date.now() + RUN_OUTCOME_TTL_MS,
     });
     return undefined;
@@ -153,7 +179,7 @@ export function readRunOutcome(sessionKey: string): RunOutcome | null {
   if (!stored) return null;
   runOutcomes.delete(sessionKey);
   if (stored.expiresAt <= Date.now()) return null;
-  return { success: stored.success, hasError: stored.hasError };
+  return { success: stored.success, hasError: stored.hasError, modelFailed: stored.modelFailed };
 }
 
 /**
@@ -224,7 +250,11 @@ const TRANSPORT_FAILURE_PATTERNS: readonly RegExp[] = [
   /\bsocket hang up\b/i,
   /\bpayload is not completed\b/i,
   /\bpremature close\b/i,
-  // A gateway in front of the model was momentarily unable to serve the request.
+  // A gateway in front of the model was momentarily unable to serve the request. Only a raw error
+  // names the status: once the engine has run its own retries on a 5xx (eight over ~1.5 min on
+  // 2026.12.17) it says "⚠️ The AI service is having trouble. Please try again in a moment." —
+  // deliberately not matched. A resume would buy two more such rounds while the owner's message
+  // stops waiting for a reply; asked again once instead, the turn surfaces the error after one.
   /\b50[234]\b/,
   /\bbad gateway\b/i,
   /\bservice unavailable\b/i,

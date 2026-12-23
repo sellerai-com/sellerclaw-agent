@@ -42,6 +42,10 @@ describe("isTransportTurnFailure", () => {
     ["", "no evidence at all"],
     ["   ", "blank message"],
     ["Something went wrong.", "unrecognised wording is not assumed safe"],
+    [
+      "⚠️ The AI service is having trouble. Please try again in a moment.",
+      "a 5xx the engine already retried itself — asked again once, then surfaced",
+    ],
   ])("does not retry %s (%s)", (text) => {
     expect(isTransportTurnFailure(text)).toBe(false);
   });
