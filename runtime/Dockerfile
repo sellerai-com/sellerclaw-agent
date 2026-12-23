@@ -23,7 +23,7 @@
 # generated-media direct fallback, merged 2026-05-22), use the from-source
 # workflow above.
 ARG OPENCLAW_REPO=ghcr.io/openclaw/openclaw
-ARG OPENCLAW_TAG=2026.12.13
+ARG OPENCLAW_TAG=2026.12.17
 FROM ${OPENCLAW_REPO}:${OPENCLAW_TAG} AS base
 
 ENV OPENCLAW_PORT=7788
@@ -92,7 +92,7 @@ RUN apt-get update \
 # own /app/node_modules. Keep this ARG in lockstep with that version anyway, so both speak the same
 # protocol to the one Chrome — when OPENCLAW_TAG moves:
 #   docker run --rm --entrypoint sh ghcr.io/openclaw/openclaw:$OPENCLAW_TAG -c 'grep playwright-core /app/package.json'
-# (openclaw 2026.12.13 pins playwright-core 1.64.1 exactly. The browser is the Chrome/Chromium the apt
+# (openclaw 2026.12.17 pins playwright-core 1.64.1 exactly. The browser is the Chrome/Chromium the apt
 # step above installs — hence PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD.)
 # Unpinned before: `npm install -g playwright` took whatever npm called latest at build time, so the
 # shipped version changed silently the first time the layer cache missed — a rebuild today would jump
@@ -217,25 +217,29 @@ RUN cd /app/dist/extensions && \
         [ -d "$name" ] || { echo "FATAL: bundled extension '$name' is not in the base image (renamed, moved into core, or dropped upstream) — update the keep list in runtime/Dockerfile" >&2; exit 1; }; \
     done
 
-# Deep Research's model calls get their own time limit and low reasoning.
-# Its portable engine calls runtime.llm.complete with neither `execution.timeoutMs` nor `reasoning`
-# (extensions/deep-research/src/portable-tool.ts, unchanged on upstream as of 2026.12.13), so every
-# call is cut at the host default of 30 s and runs at the model's default thinking. Reasoning models
-# never answer inside that: Kimi K3.1 Pro (the customers' default) needed 64 s for a plan step, and
-# GLM-5.3 spent all 4,096 output tokens on reasoning and returned no answer, so every research came
-# back empty ("The model did not produce a complete response"). With `low` both answered valid JSON in
-# ~23 s (local replay, 25.11.2026). The limit is per call; the research deadline (`durationMs`,
-# 180 s by default) still aborts everything through the engine's own signal. `low` is a level every
-# route we run accepts (LiteLLM groups, Claude and ChatGPT plans); an unsupported level would make the
-# host reject the call. The checks fail the build when upstream changes the call, so the patch is
-# revisited on every OpenClaw bump; drop it once upstream passes a timeout and a reasoning level.
+# Deep Research's model calls run at low reasoning.
+# Its portable engine calls runtime.llm.complete without `reasoning`
+# (extensions/deep-research/src/portable-tool.ts, still so upstream as of 2026.12.17), so every call
+# runs at the model's default thinking. Reasoning models never answer in time that way: Kimi K3.1 Pro
+# (the customers' default) needed 64 s for a plan step, and GLM-5.3 spent all 4,096 output tokens on
+# reasoning and returned no answer, so every research came back empty ("The model did not produce a
+# complete response"). With `low` both answered valid JSON in ~23 s (local replay, 25.11.2026). `low`
+# is a level every route we run accepts (LiteLLM groups, Claude and ChatGPT plans); an unsupported
+# level would make the host reject the call.
+# Until 2026.12.17 this step also gave each call a time limit: the call passed no
+# `execution.timeoutMs`, so the host cut it at its default of 30 s. Upstream now passes the research's
+# remaining time (`timeoutMs:<request>.budget?.durationMs`; the job runner always fills it in, 180 s
+# by default) — what our 600 s per-call cap came to anyway, since the research deadline aborts
+# everything. The build checks that upstream limit is still there: if it goes, the 30 s cut is back
+# and the time-limit patch has to return.
+# The checks fail the build when upstream changes the call, so the patch is revisited on every
+# OpenClaw bump; drop it once upstream passes a reasoning level.
 RUN target="$(grep -l 'You are an evidence extraction function' /app/dist/*.mjs)" && \
     [ "$(printf '%s\n' "$target" | grep -c .)" = 1 ] || { echo "FATAL: Deep Research's model call is not in exactly one /app/dist module — revisit its patch in runtime/Dockerfile" >&2; exit 1; } && \
+    [ "$(grep -oE 'isolated-agent-runtime`,timeoutMs:[A-Za-z_$][A-Za-z0-9_$]*\.budget\?\.durationMs\}' "$target" | wc -l)" = 1 ] || { echo "FATAL: Deep Research's model call no longer takes its time limit from the research budget — upstream changed it; revisit its patch in runtime/Dockerfile" >&2; exit 1; } && \
     sed -i \
-        -e 's/{execution:{mode:`isolated-agent-runtime`}}/{execution:{mode:`isolated-agent-runtime`,timeoutMs:6e5}}/' \
         -e 's/maxTokens:4096,systemPrompt:`You are an evidence extraction function\./maxTokens:4096,reasoning:`low`,systemPrompt:`You are an evidence extraction function./' \
         "$target" && \
-    [ "$(grep -o 'isolated-agent-runtime`,timeoutMs:6e5}' "$target" | wc -l)" = 1 ] && \
     [ "$(grep -o 'maxTokens:4096,reasoning:`low`,systemPrompt:`You are an evidence extraction function' "$target" | wc -l)" = 1 ] || { echo "FATAL: Deep Research's model call changed upstream — revisit its patch in runtime/Dockerfile" >&2; exit 1; } && \
     node --check "$target"
 
