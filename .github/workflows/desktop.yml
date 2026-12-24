@@ -259,7 +259,6 @@ jobs:
           chmod +x limactl
       # The disk of this tree is not published yet: this computer gives it out.
       - name: Build
-        id: build
         run: |
           name="$(cd disk && ls ./*.qcow2)"
           python3 -m http.server --bind 127.0.0.1 --directory disk 18473 >/dev/null 2>&1 &
@@ -268,16 +267,33 @@ jobs:
             | tee desktop/engine/lima/image-x86_64.json
           cd desktop && cargo build --locked -p sellerclaw-desktop-core --bins
       - name: The engine alone
+        id: engine
+        timeout-minutes: 30
         working-directory: desktop
         env:
           SCDESK_RESOURCES: ${{ github.workspace }}/desktop/src-tauri/resources
           SCDESK_HOME: /tmp/scd
         run: |
+          mkdir -p "$RUNNER_TEMP/engine"
           SCDESK_ENGINE_IMAGE="$(ls "$GITHUB_WORKSPACE"/disk/*.qcow2)" \
-            cargo test --locked -p sellerclaw-desktop-core --test lima -- --ignored --nocapture
+            cargo test --locked -p sellerclaw-desktop-core --test lima -- --ignored --nocapture 2>&1 \
+            | tee "$RUNNER_TEMP/engine/test.log"
+      # At once: a machine that starves this computer takes the logs of the whole job with it.
+      - name: What the machine said
+        if: ${{ !cancelled() && steps.engine.outcome == 'failure' }}
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support vm.loadavg
+          vm_stat
+          cp /tmp/scd/lima/vm/*.log /tmp/scd/lima/vm/lima.yaml "$RUNNER_TEMP/engine/" || true
+          tail -n 60 "$RUNNER_TEMP"/engine/*.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.engine.outcome == 'failure' }}
+        with:
+          name: proof-mac-engine
+          path: ${{ runner.temp }}/engine
+          retention-days: 5
       - name: From the first start to the removal
-        # Also after the engine alone failed: what fails here as well says more about it.
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 60
         run: |
           for attempt in 1 2; do
             python3 desktop/e2e/run.py \
