@@ -34,23 +34,29 @@ mkdir -p "$out/bin" "$out/share/lima" "$out/share/doc/lima"
 out=$(cd "$out" && pwd)
 cd "$work"
 export GOTOOLCHAIN=local
+# build SYSTEM PROCESSOR FILE PACKAGE. Through env: the shell of macOS keeps a variable set in front of
+# a function for all that follows.
 build() {
-    go build -trimpath -ldflags "-s -w -X github.com/lima-vm/lima/v2/pkg/version.Version=$version" "$@"
+    env GOOS="$1" GOARCH="$2" \
+        go build -trimpath -ldflags "-s -w -X github.com/lima-vm/lima/v2/pkg/version.Version=$version" -o "$3" "$4"
 }
 
+export CGO_ENABLED=0
 for arch in arm64:aarch64 amd64:x86_64; do
-    CGO_ENABLED=0 GOOS=linux GOARCH=${arch%:*} build -o guestagent ./cmd/lima-guestagent
+    build linux "${arch%:*}" guestagent ./cmd/lima-guestagent
     gzip -9 -n -c guestagent >"$out/share/lima/lima-guestagent.Linux-${arch#*:}.gz"
 done
 
 if [ "$(uname)" = Darwin ]; then
     # The oldest macOS that Go supports. Newer parts of the system are looked up when they are used.
     export MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1
-    GOARCH=arm64 CC='clang -arch arm64' build -o limactl-arm64 ./cmd/limactl
-    GOARCH=amd64 CC='clang -arch x86_64' build -o limactl-amd64 ./cmd/limactl
+    export CC='clang -arch arm64'
+    build darwin arm64 limactl-arm64 ./cmd/limactl
+    export CC='clang -arch x86_64'
+    build darwin amd64 limactl-amd64 ./cmd/limactl
     lipo -create -output "$out/bin/limactl" limactl-arm64 limactl-amd64
 else
-    CGO_ENABLED=0 build -o limactl-linux ./cmd/limactl
+    build linux "$(go env GOHOSTARCH)" limactl-linux ./cmd/limactl
     cp limactl-linux "$out/bin/limactl"
 fi
 

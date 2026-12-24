@@ -71,8 +71,7 @@ impl Facts {
 /// What `wsl.exe` itself says: UTF-8 when it heeds `WSL_UTF8`, UTF-16 when it is too old for that.
 pub fn words(bytes: &[u8]) -> String {
     let text = if bytes.contains(&0) {
-        let units: Vec<u16> =
-            bytes.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+        let units: Vec<u16> = bytes.as_chunks().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
         String::from_utf16_lossy(&units)
     } else {
         String::from_utf8_lossy(bytes).into_owned()

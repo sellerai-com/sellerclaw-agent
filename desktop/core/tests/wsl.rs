@@ -134,7 +134,12 @@ async fn the_agent_lives_through_everything_the_program_does() {
     let end: &[&str] =
         if std::env::var_os("CI").is_some() { &["--shutdown"] } else { &["--terminate", NAME] };
     assert!(wsl(end).0);
-    api.ping().await.unwrap();
+    // A question that comes before Windows has told of the end finds nobody; the program asks again.
+    let began = Instant::now();
+    while let Err(error) = api.ping().await {
+        assert!(began.elapsed() < Duration::from_secs(60), "{error}");
+        sleep(Duration::from_millis(200)).await;
+    }
     starts(3).await;
 
     // The clock as it is after a night's sleep.

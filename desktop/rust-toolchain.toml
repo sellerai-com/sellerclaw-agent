@@ -1,0 +1,5 @@
+# One compiler for everybody: a new one brings new lints, and the checks would turn red by themselves.
+[toolchain]
+channel = "1.96.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

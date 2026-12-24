@@ -378,10 +378,10 @@ jobs:
           # Signed for nobody, which is what Apple's processors need to start it at all.
           APPLE_SIGNING_IDENTITY: "-"
         run: |
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
           desktop/engine/lima/build-lima.sh
           desktop/engine/lima/sign-lima.sh
           cd desktop/src-tauri
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npx --yes "$TAURI_CLI" build --target universal-apple-darwin --bundles app,dmg \
             --config ../packaging/no-updates.json -- --locked
           mv ../target/universal-apple-darwin/release/bundle/dmg/*.dmg "$RUNNER_TEMP/SellerClaw.dmg"
