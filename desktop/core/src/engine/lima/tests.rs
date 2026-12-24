@@ -32,6 +32,12 @@ struct State {
     hypervisor: &'static str,
 }
 
+/// The folder a Mac gives by itself has so long a name that the machine would not live in it, see
+/// `home`.
+fn folder() -> tempfile::TempDir {
+    tempfile::tempdir_in("/tmp").unwrap()
+}
+
 struct Mac {
     home: PathBuf,
     state: Arc<Lock<State>>,
@@ -187,7 +193,7 @@ const START: &str = "start --timeout 300s vm";
 
 #[tokio::test]
 async fn an_old_mac_is_told_so_before_anything_is_downloaded() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (lima, mac) = lima(dir.path());
     assert_eq!(lima.check().await.unwrap(), Check::Prepare);
     for (macos, check) in [
@@ -211,7 +217,7 @@ async fn an_old_mac_is_told_so_before_anything_is_downloaded() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_program_that_was_not_moved_to_applications_is_told_so() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (mut lima, _) = lima(dir.path());
     Arc::get_mut(&mut lima.vm).unwrap().limactl = "/usr/bin/true".into();
     assert_eq!(lima.check().await.unwrap(), Check::Misplaced);
@@ -219,7 +225,7 @@ async fn a_program_that_was_not_moved_to_applications_is_told_so() {
 
 #[tokio::test]
 async fn the_machine_is_made_once_then_started_and_stopped() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (lima, mac) = lima(dir.path());
     lima.stop().await.unwrap();
     assert!(mac.state.lock().unwrap().said.is_empty(), "there is nothing to stop yet");
@@ -255,7 +261,7 @@ async fn the_machine_is_made_once_then_started_and_stopped() {
 
 #[tokio::test]
 async fn a_damaged_download_is_thrown_away() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (lima, mac) = lima(dir.path());
     mac.with(|state| state.fails.push(("create", WRONG)));
     let error = lima.prepare(&count).await.unwrap_err();
@@ -278,7 +284,7 @@ async fn a_damaged_download_is_thrown_away() {
 
 #[tokio::test]
 async fn a_new_image_replaces_the_system_and_keeps_the_agent() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (mut lima, mac) = lima(dir.path());
     lima.prepare(&count).await.unwrap();
     lima.start().await.unwrap();
@@ -304,7 +310,7 @@ async fn a_new_image_replaces_the_system_and_keeps_the_agent() {
 
 #[tokio::test]
 async fn a_machine_of_an_older_program_is_started_again_the_new_way() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (lima, mac) = lima(dir.path());
     lima.prepare(&count).await.unwrap();
     lima.start().await.unwrap();
@@ -319,7 +325,7 @@ async fn a_machine_of_an_older_program_is_started_again_the_new_way() {
 
 #[tokio::test(start_paused = true)]
 async fn whatever_state_the_machine_is_in_it_runs_afterwards() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (lima, mac) = lima(dir.path());
     lima.prepare(&count).await.unwrap();
     lima.vm.up(PATIENCE).await.unwrap();
@@ -358,7 +364,7 @@ async fn whatever_state_the_machine_is_in_it_runs_afterwards() {
 
 #[tokio::test(start_paused = true)]
 async fn a_machine_that_fell_silent_comes_back_by_itself() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (lima, mac) = lima(dir.path());
     lima.prepare(&count).await.unwrap();
     lima.start().await.unwrap();
@@ -382,7 +388,7 @@ async fn a_machine_that_fell_silent_comes_back_by_itself() {
 
 #[tokio::test]
 async fn the_machine_gets_a_part_of_the_mac_and_nothing_of_its_owner() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let (lima, _) = lima(dir.path());
     let yaml = lima.vm.yaml("01", Path::new(r#"/Users/an"na/image"#)).await.unwrap();
     assert!(yaml.contains(r#"- location: "/Users/an\"na/image""#), "{yaml}");
@@ -410,7 +416,7 @@ fn the_folder_is_short_enough_for_a_socket() {
         home(&config("/Users/anna/.sellerclaw-desktop")),
         Path::new("/Users/anna/.sellerclaw-desktop/lima")
     );
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let long = dir.path().join("a".repeat(60));
     fs::create_dir(&long).unwrap();
     let uid = owner(dir.path());
@@ -461,7 +467,7 @@ async fn server(file: &'static [u8], piece: usize, ranges: bool) -> (String, Arc
 
 #[tokio::test]
 async fn a_download_goes_on_where_it_broke_off() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let file = dir.path().join("engine.qcow2");
     let (url, asked) = server(b"0123456789", 4, true).await;
     let image = Image { url, size: 10, sha256: String::new() };
@@ -477,7 +483,7 @@ async fn a_download_goes_on_where_it_broke_off() {
 
 #[tokio::test]
 async fn a_server_may_begin_from_the_start() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let file = dir.path().join("engine.qcow2");
     fs::write(dir.path().join("engine.part"), "0123").unwrap();
     let (url, asked) = server(b"0123456789", 10, false).await;
@@ -488,7 +494,7 @@ async fn a_server_may_begin_from_the_start() {
 
 #[tokio::test]
 async fn without_a_connection_the_download_says_so() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     fs::write(dir.path().join("engine.part"), "0123").unwrap();
     let image = Image { url: "http://127.0.0.1:1/engine.qcow2".into(), size: 10, sha256: String::new() };
     let error = image.fetch(&dir.path().join("engine.qcow2"), &count).await.unwrap_err();

@@ -274,6 +274,9 @@ mod tests {
     async fn a_sleeping_docker_of_the_command_is_woken() {
         let home = tempfile::tempdir().unwrap();
         fs_wrapper(home.path());
+        // This computer may have no Docker of its own.
+        std::fs::create_dir_all(home.path().join("bin")).unwrap();
+        std::fs::write(home.path().join("bin/docker"), "").unwrap();
         let host = FakeHost::new(&[]);
         let docker = docker(home.path(), &host);
         assert_eq!(docker.check().await.unwrap(), Check::Prepare);

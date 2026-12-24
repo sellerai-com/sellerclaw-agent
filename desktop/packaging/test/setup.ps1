@@ -46,7 +46,10 @@ wsl.exe -d SellerClaw -u root --exec /bin/true
 
 Uninstall @('/S')
 if (@(wsl.exe --list --quiet) -notcontains 'SellerClaw') { throw 'the agent went with the program' }
-if (@(wsl.exe --list --running --quiet) -contains 'SellerClaw') { throw 'the agent still runs' }
+if (@(wsl.exe --list --running --quiet) -contains 'SellerClaw') {
+    Get-Content "$data\program*.log" -ErrorAction Continue
+    throw 'the agent still runs'
+}
 
 Install
 Uninstall @('/S', '/DELETEAPPDATA')

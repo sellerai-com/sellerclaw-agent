@@ -96,6 +96,8 @@ struct Pc {
     said: Lock<Vec<String>>,
     clock_off: AtomicI64,
     used: AtomicU64,
+    /// How often the distribution is still there after it was ended.
+    survives: AtomicU32,
     /// A compaction does not come to its end.
     compacts_on: AtomicBool,
     /// Scripts that hold the distribution now.
@@ -122,6 +124,7 @@ impl Pc {
             said: Lock::default(),
             clock_off: AtomicI64::new(0),
             used: AtomicU64::new(0),
+            survives: AtomicU32::new(0),
             compacts_on: AtomicBool::new(false),
             running: Arc::default(),
             shutdown: Arc::default(),
@@ -138,11 +141,26 @@ impl Pc {
         self.home.join("SellerClaw/engine/ext4.vhdx")
     }
 
-    /// The commands since the last question, without what they all begin with.
+    /// The disk's file, which takes no room for what is not in it.
+    fn grow(&self, size: u64) {
+        let file = fs::File::options().write(true).open(self.disk()).unwrap();
+        if cfg!(windows) {
+            let flag =
+                std::process::Command::new("fsutil").args(["sparse", "setflag"]).arg(self.disk()).output();
+            assert!(flag.unwrap().status.success());
+        }
+        file.set_len(size).unwrap();
+    }
+
+    /// What was done since the last question, without what all commands begin with.
     fn said(&self) -> Vec<String> {
         let inside = "-d SellerClaw -u root --cd / --exec ";
         let said = std::mem::take(&mut *self.said.lock().unwrap());
-        said.iter().filter(|line| *line != "--version").map(|line| line.replace(inside, "> ")).collect()
+        let asks = ["--version", "--list --running --quiet"];
+        said.iter()
+            .filter(|line| !asks.contains(&line.as_str()))
+            .map(|line| line.replace(inside, "> "))
+            .collect()
     }
 
     fn now(&self) -> i64 {
@@ -242,6 +260,11 @@ impl Host for Pc {
                 self.distros.lock().unwrap().clear();
                 let _ = fs::remove_file(self.disk());
                 answer(0, "")
+            }
+            ["--list", "--running", "--quiet"] => {
+                let left = self.survives.load(SeqCst);
+                self.survives.store(left.saturating_sub(1), SeqCst);
+                if left > 0 { answer(0, "Ubuntu\r\nSellerClaw\r\n") } else { answer(-1, "Nothing runs.\r\n") }
             }
             ["--manage", _, "--compact"] if self.compacts_on.load(SeqCst) => std::future::pending().await,
             ["--terminate", _] | ["--manage", _, "--compact"] => answer(0, ""),
@@ -532,14 +555,13 @@ async fn a_clock_that_fell_behind_is_set() {
     assert_eq!(pc.said(), ["> /bin/date +%s"], "a moment is not worth it");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_disk_full_of_nothing_is_compacted_once() {
     let (_home, pc, engine) = installed().await;
     let compact = "--manage SellerClaw --compact".to_owned();
-    let grow = |size| fs::File::options().write(true).open(pc.disk()).unwrap().set_len(size).unwrap();
     let round = async |size, used| {
         engine.start().await.unwrap();
-        grow(size);
+        pc.grow(size);
         pc.used.store(used, SeqCst);
         engine.stop().await.unwrap();
         // It goes on by itself, and the next start waits for it.
@@ -567,7 +589,7 @@ async fn what_does_not_run_is_stopped_at_once() {
 
     engine.prepare(NONE).await.unwrap();
     engine.start().await.unwrap();
-    fs::File::options().write(true).open(pc.disk()).unwrap().set_len(12_000_000_000).unwrap();
+    pc.grow(12_000_000_000);
     pc.used.store(4_000_000_000, SeqCst);
     pc.compacts_on.store(true, SeqCst);
     engine.stop().await.unwrap();
@@ -601,6 +623,26 @@ async fn an_engine_that_a_new_one_waits_for_is_stopped_too() {
     pc.said();
     pc.engine().stop().await.unwrap();
     assert_eq!(pc.said(), ["--terminate SellerClaw"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_is_ended_only_when_it_stays_ended() {
+    let (_home, pc, engine) = installed().await;
+    let end = "--terminate SellerClaw";
+    engine.start().await.unwrap();
+    pc.said();
+    pc.survives.store(2, SeqCst);
+    engine.stop().await.unwrap();
+    assert_eq!(pc.said().iter().filter(|line| *line == end).count(), 3, "somebody was starting it");
+
+    engine.start().await.unwrap();
+    pc.survives.store(u32::MAX, SeqCst);
+    assert_eq!(engine.stop().await.unwrap_err().to_string(), "WSL does not end SellerClaw");
+    // It is not taken for stopped, and the next try ends it.
+    pc.survives.store(0, SeqCst);
+    pc.said();
+    engine.stop().await.unwrap();
+    assert_eq!(pc.said(), [end]);
 }
 
 #[tokio::test]

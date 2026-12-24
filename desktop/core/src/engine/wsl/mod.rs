@@ -50,6 +50,10 @@ const UNPACK: Duration = Duration::from_secs(15 * 60);
 /// `wsl.exe` itself waits up to a minute when Windows is updating it.
 const ANSWER: Duration = Duration::from_secs(90);
 const COMPACT: Duration = Duration::from_secs(30 * 60);
+/// How often the distribution is ended before the owner hears that it still runs, and how long after
+/// each time a late start would show.
+const ENDS: u32 = 5;
+const SETTLED: Duration = Duration::from_secs(1);
 /// One update of the agent leaves about three gigabytes, and the next one fills them again. Less than
 /// a few of them is not worth keeping the disk busy, and a start or a removal waiting for it.
 const WASTE: u64 = 8_000_000_000;
@@ -254,8 +258,7 @@ impl Wsl {
         self.wire.inside(unpack).stdin(archive).timeout(UNPACK).done("the new engine").await?;
         self.rest(self.keeper.lock().await.take()).await;
         self.wire.inside([format!("{new}/activate")]).timeout(ANSWER).done("the new engine").await?;
-        self.wire.terminate().await;
-        Ok(())
+        self.wire.terminate().await
     }
 
     /// Holds a new `wsl.exe` until it says that Docker answers.
@@ -421,10 +424,24 @@ impl Wire {
         call
     }
 
-    async fn terminate(&self) {
-        if let Err(error) = self.wsl(["--terminate", &self.distro]).timeout(ANSWER).done("the end").await {
-            tracing::warn!(%error, "the distribution was not ended");
+    /// Ends the distribution, and answers only when it stays ended: a `wsl.exe` that was on its way
+    /// at that moment starts it once more.
+    async fn terminate(&self) -> Result<(), EngineError> {
+        for _ in 0..ENDS {
+            let ended = self.wsl(["--terminate", &self.distro]).timeout(ANSWER).done("the end").await;
+            sleep(SETTLED).await;
+            match (self.running().await, ended) {
+                (Ok(false), _) | (Err(_), Ok(())) => return Ok(()),
+                (_, ended) => tracing::warn!(?ended, "the distribution still runs"),
+            }
         }
+        Err(EngineError::Failed(format!("WSL does not end {}", self.distro)))
+    }
+
+    async fn running(&self) -> io::Result<bool> {
+        // When nothing runs at all, it says so in the owner's language and calls it an error.
+        let output = self.wsl(["--list", "--running", "--quiet"]).timeout(ANSWER).run().await?;
+        Ok(look::words(&output.stdout).lines().any(|name| name.trim().eq_ignore_ascii_case(&self.distro)))
     }
 
     /// The clock inside falls behind while the computer sleeps, and WSL catches up slowly. The cloud
@@ -601,7 +618,7 @@ impl Engine for Wsl {
         }
         let waste = if held.as_ref().is_some_and(Keeper::alive) { self.waste().await } else { 0 };
         self.rest(held).await;
-        self.wire.terminate().await;
+        self.wire.terminate().await?;
         self.stopped.store(true, Ordering::Relaxed);
         let compacts = |version: Option<Version>| version.is_some_and(|version| version >= COMPACTS);
         if waste < WASTE || !self.version().await.is_ok_and(compacts) {
