@@ -35,6 +35,9 @@ impl Windows for NotWindows {
     fn distros(&self) -> Vec<Distro> {
         Vec::new()
     }
+    fn no_welcome(&self) -> io::Result<()> {
+        Ok(())
+    }
     fn wsl(&self) -> PathBuf {
         PathBuf::new()
     }

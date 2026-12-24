@@ -88,6 +88,9 @@ pub(crate) trait Windows: Send + Sync {
     /// The version of WSL's package.
     fn package(&self) -> Option<String>;
     fn distros(&self) -> Vec<Distro>;
+    /// WSL greets the owner of a first distribution with a large window about Linux. Nobody asked for
+    /// Linux here, so WSL is told that it has greeted.
+    fn no_welcome(&self) -> io::Result<()>;
     fn wsl(&self) -> PathBuf;
     fn sha256(&self, file: &Path) -> io::Result<String>;
     /// Starts this program once more as administrator and waits for its exit code.
@@ -246,6 +249,9 @@ impl Wsl {
             "--version".into(),
             "2".into(),
         ];
+        if let Err(error) = self.wire.windows.no_welcome() {
+            tracing::warn!(%error, "WSL will show its welcome");
+        }
         self.wire.wsl(args).timeout(UNPACK).done("the import").await
     }
 

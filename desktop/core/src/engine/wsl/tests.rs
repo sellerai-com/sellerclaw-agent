@@ -68,6 +68,9 @@ impl Windows for FakeWindows {
     fn distros(&self) -> Vec<Distro> {
         Vec::new()
     }
+    fn no_welcome(&self) -> io::Result<()> {
+        Ok(())
+    }
     fn wsl(&self) -> PathBuf {
         "wsl.exe".into()
     }
@@ -209,6 +212,10 @@ impl Windows for Pc {
     }
     fn distros(&self) -> Vec<Distro> {
         self.distros.lock().unwrap().clone()
+    }
+    fn no_welcome(&self) -> io::Result<()> {
+        self.said.lock().unwrap().push("no welcome".into());
+        Ok(())
     }
     fn wsl(&self) -> PathBuf {
         "wsl.exe".into()
@@ -352,7 +359,7 @@ async fn the_engine_is_imported_once_held_while_it_works_and_ended() {
     engine.prepare(NONE).await.unwrap();
     let archive = engine.archive.as_ref().unwrap().display().to_string();
     let import = format!("--import SellerClaw {} {archive} --version 2", engine.folder.display());
-    assert_eq!(pc.said(), [import]);
+    assert_eq!(pc.said(), ["no welcome", &import]);
     assert_eq!(engine.check().await.unwrap(), Check::Ready);
 
     engine.start().await.unwrap();
@@ -444,7 +451,7 @@ async fn an_import_that_was_broken_off_starts_again() {
     engine.prepare(NONE).await.unwrap();
     let said = pc.said();
     assert_eq!(said[0], "--unregister SellerClaw");
-    assert!(said[1].starts_with("--import "));
+    assert!(said[2].starts_with("--import "));
 
     // The computer went off, and only the file was written by then.
     pc.distros.lock().unwrap().clear();

@@ -42,6 +42,25 @@ fn inside(command: &str) -> String {
     wsl(&["-d", NAME, "-u", "root", "--cd", "/", "--exec", "/bin/sh", "-c", command]).1
 }
 
+/// What Windows shows of Linux by itself: WSL's welcome, a shortcut in the Start menu and a profile in
+/// the terminal.
+fn shown() -> Vec<String> {
+    let mut shown = Vec::new();
+    let welcome = Command::new("tasklist").args(["/fi", "imagename eq wslsettings.exe"]).output().unwrap();
+    if String::from_utf8_lossy(&welcome.stdout).contains("wslsettings") {
+        shown.push("the welcome".into());
+    }
+    let folder = |name: &str| std::path::PathBuf::from(std::env::var_os(name).unwrap());
+    let shortcut = folder("APPDATA").join(format!(r"Microsoft\Windows\Start Menu\{NAME}.lnk"));
+    let profiles = folder("LOCALAPPDATA").join(r"Microsoft\Windows Terminal\Fragments\Microsoft.WSL");
+    let profiles = std::fs::read_dir(profiles).into_iter().flatten().map(|file| file.unwrap().path());
+    let ours =
+        |file: &std::path::PathBuf| std::fs::read_to_string(file).is_ok_and(|text| text.contains(NAME));
+    let files = profiles.filter(ours).chain([shortcut]).filter(|file| file.exists());
+    shown.extend(files.map(|file| file.display().to_string()));
+    shown
+}
+
 /// What the container answers on its port, as the owner's browser sees it.
 async fn page() -> Option<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", PORT)).await.ok()?;
@@ -78,6 +97,7 @@ async fn the_agent_lives_through_everything_the_program_does() {
     let began = Instant::now();
     engine.prepare(&|_, _| {}).await.unwrap();
     println!("the import: {:?}, {:?} bytes", began.elapsed(), engine.disk_used().await.unwrap());
+    assert!(shown().is_empty(), "the owner sees Linux: {:?}", shown());
     assert_eq!(engine.check().await.unwrap(), Check::Ready, "the registry names the same folder");
     let began = Instant::now();
     engine.start().await.unwrap();

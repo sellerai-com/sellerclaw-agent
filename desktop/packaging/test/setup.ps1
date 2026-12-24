@@ -38,41 +38,20 @@ Install
 if ($Signed) {
     & "$PSScriptRoot\..\windows\check.ps1" $Setup "$folder\sellerclaw-desktop.exe" "$folder\uninstall.exe"
 }
-# Who starts WSL, and when.
-$started = "SELECT * FROM __InstanceCreationEvent WITHIN 0.1 WHERE TargetInstance ISA 'Win32_Process' AND TargetInstance.Name LIKE 'wsl%'"
-Register-CimIndicationEvent -Query $started -SourceIdentifier wsl
+# The agent's Linux as the program makes it (core\src\engine\wsl). An agent is not needed to see it go.
+New-Item -ItemType Directory -Force $data | Out-Null
+wsl.exe --import SellerClaw "$data\engine" "$folder\engine\sellerclaw-engine-x86_64.tar.gz" --version 2
+if ($LASTEXITCODE -ne 0) { throw 'the engine did not come up' }
+Copy-Item "$PSScriptRoot\..\..\engine\wsl\VERSION" "$data\engine-version"
+wsl.exe -d SellerClaw -u root --exec /bin/true
 
-# Rarely the agent's Linux ran again after the uninstaller had seen it end, and only when it was new.
-foreach ($round in 1..6) {
-    if ($round -gt 1) {
-        Install
-        wsl.exe --unregister SellerClaw
-        wsl.exe --shutdown
-    }
-    # The agent's Linux as the program makes it (core\src\engine\wsl). An agent is not needed to see it go.
-    New-Item -ItemType Directory -Force $data | Out-Null
-    wsl.exe --import SellerClaw "$data\engine" "$folder\engine\sellerclaw-engine-x86_64.tar.gz" --version 2
-    if ($LASTEXITCODE -ne 0) { throw 'the engine did not come up' }
-    Copy-Item "$PSScriptRoot\..\..\engine\wsl\VERSION" "$data\engine-version"
-    wsl.exe -d SellerClaw -u root --exec /bin/true
-    "round $round, $([DateTime]::UtcNow.ToString('o'))"
-    Uninstall @('/S')
-    "gone, $([DateTime]::UtcNow.ToString('o'))"
-    if (@(wsl.exe --list --quiet) -notcontains 'SellerClaw') { throw 'the agent went with the program' }
-    $runs = $false
-    foreach ($look in 1..8) {
-        if (@(wsl.exe --list --running --quiet) -contains 'SellerClaw') { $runs = $true; "runs, $([DateTime]::UtcNow.ToString('o'))"; break }
-        Start-Sleep 1
-    }
-    if ($runs) { wsl.exe -d SellerClaw -u root --exec /bin/ps -o pid,ppid,etime,args }
-    Get-Event -SourceIdentifier wsl -ErrorAction SilentlyContinue | ForEach-Object {
-        $new = $_.SourceEventArgs.NewEvent.TargetInstance
-        "$($new.CreationDate.ToUniversalTime().ToString('o')) $($new.ParentProcessId) > $($new.ProcessId) $($new.CommandLine)"
-        Remove-Event -EventIdentifier $_.EventIdentifier
-    }
+Uninstall @('/S')
+if (@(wsl.exe --list --quiet) -notcontains 'SellerClaw') { throw 'the agent went with the program' }
+# Its Docker, and not its Linux: that one starts for anybody who calls `wsl` without a name, and on
+# GitHub's computers something does, some seconds after the first Linux is there.
+if (wsl.exe -d SellerClaw -u root --exec /bin/pidof dockerd) {
     Get-Content "$data\program*.log" -ErrorAction Continue
-    Remove-Item "$data\program*.log" -ErrorAction Continue
-    if ($runs) { throw 'the agent still runs' }
+    throw 'the agent still runs'
 }
 
 Install

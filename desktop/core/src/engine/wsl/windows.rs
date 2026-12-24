@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_OPTION_VOLATILE, REG_SZ,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_VOLATILE, REG_SZ,
     RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegEnumKeyExW,
     RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
 };
@@ -128,6 +128,15 @@ impl Hive {
         // SAFETY: the texts end with a zero, `size` is the size of `value` in bytes.
         done(unsafe {
             RegSetKeyValueW(self.key(), key.as_ptr(), name.as_ptr(), REG_SZ, value.as_ptr().cast(), size)
+        })
+    }
+
+    fn set_number(self, key: &str, name: &str, value: u32) -> io::Result<()> {
+        let (key, name) = (wide(key), wide(name));
+        // SAFETY: the texts end with a zero, the value has four bytes.
+        done(unsafe {
+            let value = (&raw const value).cast();
+            RegSetKeyValueW(self.key(), key.as_ptr(), name.as_ptr(), REG_DWORD, value, 4)
         })
     }
 
@@ -351,6 +360,10 @@ impl Windows for ThisWindows {
         all.names().into_iter().filter_map(distro).collect()
     }
 
+    fn no_welcome(&self) -> io::Result<()> {
+        Hive::User.set_number(LXSS, "OOBEComplete", 1)
+    }
+
     fn wsl(&self) -> PathBuf {
         // The one in the folder of Windows only starts this one, and is not on every computer.
         let folder = Hive::Computer.text(&format!(r"{LXSS}\MSI"), "InstallLocation");
@@ -523,6 +536,8 @@ mod tests {
         Hive::User.forget(KEY, "value").unwrap();
         Hive::User.forget(KEY, "value").unwrap();
         assert_eq!(Hive::User.text(KEY, "value"), None);
+        Hive::User.set_number(KEY, "number", 1).unwrap();
+        assert_eq!(Hive::User.number(KEY, "number"), Some(1));
 
         let note = format!(r"{KEY}\note");
         assert!(Hive::User.open(&note).is_err());

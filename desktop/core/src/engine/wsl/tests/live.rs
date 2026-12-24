@@ -42,6 +42,9 @@ impl Windows for Played {
         let distro = Distro { name: self.0.into(), folder, whole: true };
         if told.status.success() { vec![distro] } else { Vec::new() }
     }
+    fn no_welcome(&self) -> io::Result<()> {
+        Ok(())
+    }
     fn wsl(&self) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/wsl/test/wsl.exe")
     }
