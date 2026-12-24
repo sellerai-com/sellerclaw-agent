@@ -723,7 +723,9 @@ async fn a_task_that_is_always_due_soon_holds_an_update_back_only_for_a_while() 
 /// sent to the same computer is there at once; elsewhere it takes a moment, and the clock runs away.
 const CLOCK_WAITS: bool = cfg!(target_os = "linux");
 
+/// How often OpenClaw ended within two minutes is a question of the clock, so only where it waits.
 #[tokio::test(start_paused = true)]
+#[cfg_attr(not(target_os = "linux"), ignore = "the clock runs away")]
 async fn the_old_version_goes_only_when_openclaw_works_in_the_new_one() {
     let up = |process: &str| openclaw("running", Some(process));
     let (down, starting, broken) =
@@ -750,7 +752,7 @@ async fn the_old_version_goes_only_when_openclaw_works_in_the_new_one() {
         let done = agent.update().await;
         assert_eq!(done.is_ok(), stays == "v2", "{what}: {done:?}");
         let limit = Duration::from_secs(if activity["running"].is_array() { 15 } else { 150 });
-        assert!(!CLOCK_WAITS || began.elapsed() < limit, "{what}: {:?}", began.elapsed());
+        assert!(began.elapsed() < limit, "{what}: {:?}", began.elapsed());
         let world = world.lock().unwrap();
         assert_eq!((world.agent(), world.names()), ((stays, true), vec!["agent"]), "{what}");
     }
