@@ -7,6 +7,8 @@ own short timeouts; on a slow line (staging, 14.11.2026) it could never finish.
 from __future__ import annotations
 
 import hashlib
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -186,3 +188,23 @@ def test_signing_out_forgets_the_last_limits_reading(tmp_path: Path, installed: 
     assert not limits.exists()
     if installed:
         assert (binary.parent / "called-with").read_text().strip() == "auth logout"
+
+
+def test_exec_login_becomes_claude_code_itself(tmp_path: Path) -> None:
+    """Nothing of ours stays in between: Claude Code has the terminal, and its exit code is the command's."""
+    binary = claude_cli.claude_binary(tmp_path)
+    binary.parent.mkdir(parents=True)
+    binary.write_text('#!/bin/sh\necho "$@|$CLAUDE_CONFIG_DIR|$BROWSER"\nread -r typed\necho "typed $typed"\nexit 7\n')
+    binary.chmod(0o755)
+    code = (
+        "import pathlib, sys; from sellerclaw_agent.subscription import claude_cli;"
+        "claude_cli.exec_login(pathlib.Path(sys.argv[1]))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], input="a code\n", capture_output=True, text=True, timeout=30
+    )
+    assert done.returncode == 7
+    assert done.stdout.splitlines() == [
+        f"auth login --claudeai|{claude_cli.claude_config_dir(tmp_path)}|true",
+        "typed a code",
+    ]

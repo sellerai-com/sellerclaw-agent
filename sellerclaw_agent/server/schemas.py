@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -49,6 +50,65 @@ class SignInRequest(BaseModel):
     user_id: UUID
     user_email: str = Field(..., min_length=1)
     user_name: str
+
+
+class ActivityReason(BaseModel):
+    """What the agent is busy with: a kind of OpenClaw's (``cron-run``, ``reply``…), ``session-run``
+    or ``command`` (a cloud command such as a restart), and how many of it."""
+
+    kind: str
+    count: int
+
+
+class RunningSession(BaseModel):
+    session_key: str
+    agent_id: str
+    age_seconds: float | None
+
+
+class ActivityResponse(BaseModel):
+    """Answer of ``GET /activity``: may this container be stopped now?"""
+
+    state: Literal["busy", "idle", "stopped", "starting", "unknown"]
+    #: Nothing is running and no scheduled run is due within ten minutes.
+    safe_to_update: bool
+    reasons: list[ActivityReason] = []
+    #: ``None`` while OpenClaw cannot be asked.
+    running: list[RunningSession] | None = None
+    idle_seconds: float | None = None
+    next_scheduled_run_at: datetime | None = None
+    error: str | None = None
+
+
+class PauseReady(BaseModel):
+    """Nothing runs and nothing new starts until ``expires_at``: stop the container before it."""
+
+    status: Literal["ready"] = "ready"
+    suspension_id: str
+    expires_at: datetime
+
+
+class PauseBusy(BaseModel):
+    status: Literal["busy"] = "busy"
+    reasons: list[ActivityReason]
+    retry_after_seconds: int
+
+
+class PauseStopped(BaseModel):
+    status: Literal["stopped"] = "stopped"
+
+
+class PauseUnknown(BaseModel):
+    status: Literal["unknown"] = "unknown"
+    error: str
+
+
+class ResumeRequest(BaseModel):
+    suspension_id: str = Field(..., min_length=1)
+
+
+class ResumeResponse(BaseModel):
+    status: Literal["running"] = "running"
 
 
 class DeviceStartResponse(BaseModel):

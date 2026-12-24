@@ -9,7 +9,6 @@ needs the hooks token, like the other plugin callbacks.
 from __future__ import annotations
 
 import asyncio
-import json
 import subprocess
 import time
 from pathlib import Path
@@ -25,6 +24,7 @@ from sellerclaw_agent.server.deps import require_local_api_key
 from sellerclaw_agent.server.media_upload import require_hooks_token
 from sellerclaw_agent.server.storage import ManifestStorage
 from sellerclaw_agent.subscription import chatgpt_auth, claude_cli
+from sellerclaw_agent.subscription.chatgpt_device_login import offers_chatgpt_sign_in
 from sellerclaw_agent.subscription.monitor import get_ai_subscription_monitor
 from sellerclaw_agent.subscription.state import clear_choice, load_choice, save_choice
 
@@ -102,7 +102,7 @@ def _openclaw_up(manager: SupervisorContainerManager) -> bool:
 PROVIDER_PLUGIN_WAIT_S = 60.0
 
 
-async def _gateway_knows_openai() -> bool:
+async def _gateway_offers_chatgpt_sign_in() -> bool:
     from openclaw_diagnostics.gateway import GatewayConnection, GatewayError
 
     try:
@@ -110,13 +110,13 @@ async def _gateway_knows_openai() -> bool:
             result = await gateway.call("models.authStatus", {}, timeout=10.0)
     except (GatewayError, OSError, TimeoutError):
         return False
-    return f'"{chatgpt_auth.OPENAI_PROVIDER}"' in json.dumps(result)
+    return offers_chatgpt_sign_in(result)
 
 
 def _wait_for_openai_provider(timeout_s: float) -> bool:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        if asyncio.run(_gateway_knows_openai()):
+        if asyncio.run(_gateway_offers_chatgpt_sign_in()):
             return True
         time.sleep(2.0)
     return False

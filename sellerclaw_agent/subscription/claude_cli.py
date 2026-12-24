@@ -22,11 +22,13 @@ import json
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 import httpx
 
@@ -253,16 +255,29 @@ def auth_status(data_dir: Path) -> ClaudeAuthStatus:
     )
 
 
+def _login_command(data_dir: Path) -> list[str]:
+    return [str(claude_binary(data_dir)), "auth", "login", "--claudeai"]
+
+
 def login_interactive(data_dir: Path) -> int:
     """Run Claude Code's own sign-in in the owner's terminal; returns its exit code.
 
     The terminal is handed over as is: the link Claude Code prints and the code the owner pastes
     are between them and Anthropic — nothing is captured or logged here.
     """
-    return subprocess.call(  # noqa: S603 - our pinned install, fixed arguments
-        [str(claude_binary(data_dir)), "auth", "login", "--claudeai"],
-        env=claude_env(data_dir),
-    )
+    return subprocess.call(_login_command(data_dir), env=claude_env(data_dir))  # noqa: S603 - our pinned install
+
+
+def exec_login(data_dir: Path) -> NoReturn:
+    """Become Claude Code's own sign-in: this process ends here and its exit code is Claude Code's."""
+    command = _login_command(data_dir)
+    # The browser that would open is the agent's, on a screen the owner does not see. Claude Code
+    # prints the link either way.
+    env = {**claude_env(data_dir), "BROWSER": "true"}
+    # Python ignores these, and an exec would pass that on.
+    for number in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(number, signal.SIG_DFL)
+    os.execve(command[0], command, env)  # noqa: S606 - our pinned install, fixed arguments
 
 
 def logout(data_dir: Path) -> None:

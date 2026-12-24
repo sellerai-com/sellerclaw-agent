@@ -339,13 +339,63 @@ def _connect_chatgpt(console: Console) -> int:
     return 0
 
 
+def _sign_in_to_claude(console: Console) -> int:
+    """``connect claude --sign-in``: Claude Code's own sign-in in this terminal, for the SellerClaw
+    desktop program, which shows the terminal and switches the agent to the plan afterwards."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        console.print("[error]Signing in needs an interactive terminal.[/error]")
+        return 1
+    data_dir = _data_dir()
+    if not claude_cli.is_installed(data_dir):
+        shown = ""
+
+        def show(done: int, total: int) -> None:
+            nonlocal shown
+            line = f"\rDownloading Claude Code: {done // 1_000_000} of {total // 1_000_000} MB\033[K"
+            if line != shown:
+                shown = line
+                print(line, end="", flush=True)  # noqa: T201 - one line that counts up
+
+        print("Downloading Claude Code…", end="", flush=True)  # noqa: T201
+        try:
+            claude_cli.install(data_dir, on_progress=show)
+        except claude_cli.ClaudeInstallError as exc:
+            print(f"\n{exc}")  # noqa: T201
+            return 1
+        except KeyboardInterrupt:
+            print()  # noqa: T201
+            return 130
+        print("\r\033[K", end="", flush=True)  # noqa: T201 - Claude Code starts on a clean line
+    claude_cli.exec_login(data_dir)
+
+
+#: For the desktop program, which runs these inside the container (see ``cli_connect_events`` and
+#: :func:`_sign_in_to_claude`).
+EVENTS_FLAG = "--events"
+SIGN_IN_FLAG = "--sign-in"
+
 #: ``connect <plan> --sign-in-again``: a new sign-in even while one works (another account, say).
 #: ChatGPT always signs in anew; Claude otherwise keeps a working sign-in.
 SIGN_IN_AGAIN_FLAG = "--sign-in-again"
 
 
+def _connect_for_program(console: Console, provider: str, argv: list[str]) -> int:
+    if _runs_on_host():
+        console.print("[error]This works only inside the agent's container.[/error]")
+        return 2
+    if provider == "chatgpt" and SIGN_IN_FLAG not in argv:
+        from sellerclaw_agent import cli_connect_events  # talks to OpenClaw, so only the image can load it
+
+        return cli_connect_events.run(*_base_and_headers())
+    if provider == "claude" and EVENTS_FLAG not in argv:
+        return _sign_in_to_claude(console)
+    console.print(f"[error]Use connect chatgpt {EVENTS_FLAG} or connect claude {SIGN_IN_FLAG}.[/error]")
+    return 2
+
+
 def cmd_connect(console: Console, argv: list[str]) -> int:
-    """``connect <claude|chatgpt> [--sign-in-again]`` / ``connect`` (asks) / ``connect --supported``."""
+    """``connect <claude|chatgpt> [--sign-in-again]`` / ``connect`` (asks) / ``connect --supported``;
+    ``connect chatgpt --events`` and ``connect claude --sign-in`` are the desktop program's."""
     if "--supported" in argv:
         print(" ".join(SUPPORTED_PROVIDERS))  # noqa: T201 - machine-readable for install.sh
         return 0
@@ -358,6 +408,8 @@ def cmd_connect(console: Console, argv: list[str]) -> int:
         offered = " | ".join(SUPPORTED_PROVIDERS)
         console.print(f"[error]Choose what to connect: sellerclaw-agent connect {offered}[/error]")
         return 2
+    if EVENTS_FLAG in argv or SIGN_IN_FLAG in argv:
+        return _connect_for_program(console, provider, argv)
     if not _agent_reachable(console):
         return 1
     if _runs_on_host():

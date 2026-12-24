@@ -41,6 +41,7 @@ from sellerclaw_agent.server.deps import require_local_api_key
 from sellerclaw_agent.server.local_api_key import get_local_api_key
 from sellerclaw_agent.server import (
     account_change,
+    activity_routes,
     ai_subscription_routes,
     cron_routes,
     media_upload,
@@ -762,5 +763,6 @@ def download_bundle_archive(
 app.include_router(control_plane)
 app.include_router(media_upload.router)
 app.include_router(cron_routes.router)
+app.include_router(activity_routes.router)
 app.include_router(ai_subscription_routes.owner_router)
 app.include_router(ai_subscription_routes.plugin_router)

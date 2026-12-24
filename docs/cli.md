@@ -113,6 +113,28 @@ The ChatGPT sign-in goes through the running gateway, so `connect chatgpt` first
 minutes for OpenClaw to start (right after sign-in it waits for the cloud's configuration; an agent
 its owner stopped needs **Start agent** in the web panel's chat).
 
+### For the desktop program
+
+SellerClaw for Mac, Windows and Linux ([desktop/](../desktop/)) installs this agent without a terminal and drives
+it through the local API (port `8001`, `Authorization: Bearer <local API key>`) and two commands it runs
+inside the container as `node`.
+
+| Route | Answer |
+|-------|--------|
+| `POST /auth/token` | Hands over a sign-in made before the agent was installed: `{"agent_token", "user_id", "user_email", "user_name"}`, as `/agent/auth/device/token` in the cloud answered. → the same as `GET /auth/status`; 422 `invalid_sign_in`. Another account than before: OpenClaw stops and what the previous account left here is removed ([Signing in as another account](#signing-in-as-another-account)), then the cloud starts OpenClaw on the new account's settings; the answer can take a minute or two. 500 `previous_account_in_the_way`: OpenClaw did not stop or its files could not be removed, and nobody is signed in — restart the agent and hand the sign-in over again. |
+| `POST /auth/disconnect` | Signs out: the cloud revokes the token, then OpenClaw stops. Usually seconds, with a busy agent up to a minute or two; nobody is signed in from the first moment. |
+| `GET /activity` | May the container be replaced now? `{"state": "busy"\|"idle"\|"stopped"\|"starting"\|"unknown", "safe_to_update", "reasons": [{"kind", "count"}], "running": [{"session_key", "agent_id", "age_seconds"}]\|null, "idle_seconds", "next_scheduled_run_at", "error"}`. Not safe while anything runs, OpenClaw does not answer, or a scheduled task is within ten minutes of its start. |
+| `POST /activity/pause` | Saves the browser and WhatsApp sign-ins (up to 40 s), then has OpenClaw refuse new work for two minutes: `{"status": "ready", "suspension_id", "expires_at"}`. Otherwise `{"status": "busy", "reasons", "retry_after_seconds"}`, `{"status": "stopped"}` or `{"status": "unknown", "error"}`. Called again it renews the two minutes. |
+| `POST /activity/resume` | `{"suspension_id"}` → `{"status": "running"}`: the update did not happen, work goes on now. |
+
+- `python -m sellerclaw_agent connect chatgpt --events` — `connect chatgpt` without a terminal: JSON lines on
+  stdout, `{"event": "code", "code", "url"}`, then `{"event": "connected"}` (exit code `0`) or
+  `{"event": "failed", "error"}` (`1`). Anything written to its stdin, a closed stdin or stdout, or SIGTERM takes
+  the sign-in back.
+- `python -m sellerclaw_agent connect claude --sign-in` — needs a terminal: downloads Claude Code if it is not
+  there, then becomes Claude Code's own sign-in and ends with its exit code. The agent switches to the plan with
+  `POST /ai-subscription/claude/activate`.
+
 ## Run from source (contributors)
 
 Requirements:

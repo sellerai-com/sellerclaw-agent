@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from sellerclaw_agent.cloud.active_work import is_held
 from sellerclaw_agent.cloud.agent_bearer import resolve_agent_bearer_token
 from sellerclaw_agent.cloud.credentials import CredentialsStorage
 from sellerclaw_agent.cloud.exceptions import (
@@ -51,6 +52,9 @@ def make_openclaw_gate(supervisor_mgr: SupervisorContainerManager) -> OpenClawGa
 
     async def _gate() -> tuple[bool, str, str | None]:
         nonlocal probe_at, probe_status, probe_err
+        if is_held():
+            # The cached verdict may still say "running" for a few seconds.
+            return False, "held", None
         now_m = time.monotonic()
         ttl = OPENCLAW_PROBE_ERROR_TTL_SEC if probe_status == "error" else OPENCLAW_PROBE_TTL_SEC
         if probe_status and now_m - probe_at < ttl:
