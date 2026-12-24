@@ -48,16 +48,18 @@ def test_a_successful_ping_clears_error_and_code() -> None:
     assert ping["last_success_at"] is not None
 
 
-def test_reset_forgets_the_previous_sign_ins_errors_but_not_its_last_success() -> None:
+def test_a_new_sign_in_forgets_the_previous_ones_errors_but_not_its_last_success() -> None:
     reg = EdgeRuntimeRegistry()
     reg.mark_ping_success()
     reg.mark_ping_error("runs in cloud", code="agent_runs_in_cloud")
+    reg.mark_command_finished(command_type="disconnect", outcome="completed", error=None)
 
-    reg.reset_ping_errors()
+    reg.forget_previous_sign_in()
 
     ping = reg.snapshot_tasks()["ping_loop"]
     assert (ping["last_error"], ping["last_error_code"], ping["consecutive_errors"]) == (None, None, 0)
     assert ping["last_success_at"] is not None
+    assert reg.snapshot_last_command() is None
 
 
 def test_other_tasks_report_no_error_code() -> None:

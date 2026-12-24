@@ -76,7 +76,11 @@ A SellerClaw account has one agent at a time: on a SellerClaw cloud machine or o
 
 After signing in, `login` waits for the connection. When the answer is "runs in the cloud" and someone is at the terminal it says *"Your agent runs in SellerClaw's cloud right now."* — *"The cloud machine switches off once this one takes over — your chats, memory and tasks come along."* — and asks *"Move it to this computer?"*. Yes: the CLI asks the cloud to move it (`POST /hosting/move-here` on the local agent → `POST /agent/hosting/move-here`) and waits up to three minutes, *"Taking over from the cloud machine…"*, while the cloud machine stops, saves its state and hands over. No, or no terminal: *"Your agent keeps running in the cloud. To move it here later: open Hosting in SellerClaw and press "Move to your computer"."* — this computer then takes over on its own when the owner presses it. A move started from the web panel (`agent_move_in_progress`) is simply waited out; meanwhile the agent knocks every 5 s, since the cloud machine lets go within seconds. A hand-over that outlasts the wait is not a failure: *"Your agent is still moving to this computer. The cloud machine hands it over on its own and this computer keeps trying — nothing to do on your side."* (exit code `4`); a knock lost on the network during the move does not turn it into one.
 
-On the first connection after a sign-in the agent brings back the browser sign-ins and the WhatsApp session the cloud keeps (when this computer has none), before the agent first starts here.
+On the first connection after a sign-in the agent brings back the browser sign-ins and the WhatsApp session the cloud keeps, before the agent first starts here: when this computer has none, or when the agent worked on another machine since and saved newer ones there.
+
+### Signing in as another account
+
+The agent remembers whose chats, memory and sign-ins are on this computer, also after `logout`. Signing in again as the same account keeps them. Signing in as another one first stops OpenClaw and removes what the previous account left here — chats, memory, scheduled tasks, browser and WhatsApp sign-ins, its own AI plan — and then starts the agent for the new account. What SellerClaw keeps in the cloud for the previous account stays there.
 
 ### Your own AI plan
 
@@ -204,7 +208,7 @@ Non-secret variables live in `.env.local` / `.env.staging` / `.env.production`. 
 | `SELLERCLAW_WEB_URL` | SellerClaw website that hosts the `/auth/device` verification page | Profile `.env.*` |
 | `SELLERCLAW_LOCAL_API_KEY` | **Incoming** Bearer for control-plane routes (`/manifest`, `/auth/*`, `/bundle/archive`, `/openclaw/*`, `/commands/history`, …) on port `8001` | `secrets.env` or unset (stored in `SELLERCLAW_DATA_DIR/secrets.json`; legacy `local_api_key` file is migrated once) |
 | `AGENT_API_KEY` | **Outgoing** Bearer for the SellerClaw cloud (`/agent/connection/*`, chat SSE, etc.) — same role as the token in `agent_token.json` | `secrets.env` or sign-in |
-| `SELLERCLAW_DATA_DIR` | Where the agent stores `agent_token.json`, `secrets.json`, `edge_session.json`, manifest (and legacy `local_api_key` until migrated) | `/data` (inside the container) |
+| `SELLERCLAW_DATA_DIR` | Where the agent stores `agent_token.json`, `secrets.json`, `edge_session.json`, `state_owner.json`, manifest (and legacy `local_api_key` until migrated) | `/data` (inside the container) |
 | `SELLERCLAW_EDGE_PING` | Enable the background ping loop (cloud mode) | `1` |
 | `SELLERCLAW_AGENT_IMAGE` | Pin a specific runtime image tag instead of building locally | *(unset)* |
 
@@ -221,9 +225,9 @@ See the [cloud connection protocol](./connection-protocol.md) for how the ping l
 | `stop` | Stop the stack: `docker compose down`. |
 | `status` | Show whether the agent is connected to the cloud (`GET /auth/status`), and when the agent runs in SellerClaw's cloud instead of here. |
 | `login` | Sign in to the cloud (server must be running): up to 15 s wait for the agent, then the same interactive flow as `setup`, then wait for the connection and offer to move the agent here when it runs in the cloud ([Moving the agent here](#moving-the-agent-here)). `login --browser` skips the menu and signs in by link. Exit code `0` — the agent runs here; `3` — signed in, the agent keeps running in SellerClaw's cloud; `4` — the move here is under way and finishes on its own; `1` — failed. While it waits for the browser confirmation (up to 15 min) a cloud the agent cannot reach for a moment does not end the sign-in: it keeps polling until the code expires. |
-| `logout` | Sign out: the cloud revokes this agent's token, and the stored credentials are cleared (`POST /auth/disconnect`). |
+| `logout` | Sign out: the cloud revokes this agent's token, the stored credentials are cleared and OpenClaw stops (`POST /auth/disconnect`). Chats, memory and sign-ins of this account stay on the computer for its next `login`. |
 | `where` | For the installer (not in `help`): `login` without the sign-in — wait for the connection, offer the move, same exit codes. |
-| `connect [chatgpt\|claude]` | Without a plan: "What should power your agent?". With one: run the agent on your own plan ([Your own AI plan](#your-own-ai-plan)). In a checkout it runs inside the container (`docker compose exec`), where OpenClaw and Claude Code live. |
+| `connect [chatgpt\|claude]` | Without a plan: "What should power your agent?". With one: run the agent on your own plan ([Your own AI plan](#your-own-ai-plan)). In a checkout it runs inside the container (`docker compose exec`), where OpenClaw and Claude Code live. `--events` and `--sign-in` are the [desktop program's](#for-the-desktop-program). |
 | `disconnect` | Back to SellerClaw credits. |
 | `help` | Short help. Same idea: `-h`, `--help`, `help`. |
 

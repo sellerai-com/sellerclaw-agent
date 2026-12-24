@@ -151,6 +151,7 @@ async def _run_consume(
             supervisor_mgr=supervisor,  # type: ignore[arg-type]
             dedup=dedup or cl._MessageIdDedup(),
             stop=stop,
+            still_current=lambda: True,
         )
 
 
@@ -443,6 +444,7 @@ async def test_consume_chat_sse_403_agent_suspended_raises(
                 supervisor_mgr=_FakeSupervisor(status="running"),  # type: ignore[arg-type]
                 dedup=cl._MessageIdDedup(),
                 stop=stop,
+                still_current=lambda: True,
             )
 
 
@@ -470,6 +472,7 @@ async def test_consume_chat_sse_403_forbidden_raises(
                 supervisor_mgr=_FakeSupervisor(status="running"),  # type: ignore[arg-type]
                 dedup=cl._MessageIdDedup(),
                 stop=stop,
+                still_current=lambda: True,
             )
 
 
@@ -522,6 +525,7 @@ async def test_consume_chat_sse_403_session_codes_raise_specific_errors(
                 supervisor_mgr=_FakeSupervisor(status="running"),  # type: ignore[arg-type]
                 dedup=cl._MessageIdDedup(),
                 stop=stop,
+                still_current=lambda: True,
             )
 
 
@@ -661,6 +665,7 @@ async def test_cron_command_goes_to_the_dispatcher_not_to_the_gateway(
             supervisor_mgr=_FakeSupervisor(status="running"),  # type: ignore[arg-type]
             dedup=cl._MessageIdDedup(),
             stop=asyncio.Event(),
+            still_current=lambda: True,
             cron_commands=dispatcher,  # type: ignore[arg-type]
         )
 
@@ -697,6 +702,7 @@ async def test_session_question_goes_to_its_dispatcher_not_to_the_gateway(
             supervisor_mgr=_FakeSupervisor(status="running"),  # type: ignore[arg-type]
             dedup=cl._MessageIdDedup(),
             stop=asyncio.Event(),
+            still_current=lambda: True,
             cron_commands=cron,  # type: ignore[arg-type]
             session_questions=questions,  # type: ignore[arg-type]
         )

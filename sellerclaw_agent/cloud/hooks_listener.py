@@ -25,7 +25,13 @@ from sellerclaw_agent.async_backoff import (
 from sellerclaw_agent.cloud.agent_bearer import resolve_agent_bearer_token
 from sellerclaw_agent.cloud.connection_state import EdgeSessionStorage
 from sellerclaw_agent.cloud.credentials import CredentialsStorage
-from sellerclaw_agent.cloud.edge_sse_common import OpenClawGate, make_openclaw_gate, raise_for_edge_sse_status
+from sellerclaw_agent.cloud.edge_sse_common import (
+    OpenClawGate,
+    StillCurrent,
+    make_openclaw_gate,
+    raise_for_edge_sse_status,
+    while_signed_in_with,
+)
 from sellerclaw_agent.cloud.exceptions import (
     CloudAgentSuspendedError,
     CloudAuthError,
@@ -221,6 +227,7 @@ async def _consume_hooks_sse(
     forwarder: LocalOpenClawForwarder,
     openclaw_gate: OpenClawGate,
     stop: asyncio.Event,
+    still_current: StillCurrent,
 ) -> None:
     base = get_sellerclaw_api_url().rstrip("/")
     url = f"{base}/agent/hooks/stream"
@@ -230,7 +237,7 @@ async def _consume_hooks_sse(
         async with client.stream("GET", url, headers=headers, params=params) as response:
             await raise_for_edge_sse_status(response, label="hooks_sse")
             async for event_name, data in iter_sse_events(response):
-                if stop.is_set():
+                if stop.is_set() or not still_current():
                     break
                 if event_name == "heartbeat":
                     continue
@@ -301,6 +308,7 @@ async def run_edge_hooks_sse_loop(
                         forwarder=forwarder,
                         openclaw_gate=_openclaw_gate,
                         stop=stop,
+                        still_current=while_signed_in_with(bearer, creds_storage),
                     )
                 finally:
                     if registry is not None:

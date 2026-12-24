@@ -24,7 +24,8 @@ chown -R node:node "$STATE_DIR/agents" "$STATE_DIR/credentials"
 # status the plugin reads), owned by `node` like everything OpenClaw touches, readable by no one else.
 SUBSCRIPTION_DIR="${SELLERCLAW_DATA_DIR:-/data}/ai-subscription"
 mkdir -p "$SUBSCRIPTION_DIR"
-chown node:node "$SUBSCRIPTION_DIR"
+# The data dir itself too: the restore below runs as `node` and writes down there what it brought.
+chown node:node "${SELLERCLAW_DATA_DIR:-/data}" "$SUBSCRIPTION_DIR"
 chmod 700 "$SUBSCRIPTION_DIR"
 
 if [ "${RESET_STATE:-}" = "1" ]; then

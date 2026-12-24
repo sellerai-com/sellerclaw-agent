@@ -22,6 +22,7 @@ from sellerclaw_agent.cloud.connection_client import SellerClawConnectionClient
 from sellerclaw_agent.cloud.credentials import CredentialsStorage
 from sellerclaw_agent.cloud.exceptions import CloudAuthError, CloudConnectionError
 from sellerclaw_agent.cloud.restore_after_connect import get_post_connect_restore
+from sellerclaw_agent.cloud.sign_in_backup import back_up_sign_ins
 from sellerclaw_agent.cloud.state_backup import default_openclaw_state_dir
 from sellerclaw_agent.cloud.supervisor_manager import SupervisorContainerManager, create_supervisor_manager
 from sellerclaw_agent.cloud.whatsapp_channel import (
@@ -49,6 +50,9 @@ MANIFEST_FETCH_ATTEMPTS = 3
 MANIFEST_FETCH_RETRY_S = 1.0
 _MANIFEST_FETCH_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 _MANIFEST_UNREACHABLE = "Could not reach SellerClaw to load the agent's settings."
+#: A sign-out, or a sign-in as somebody else, stops OpenClaw: a command that was still loading the
+#: previous account's settings must not start it again on them.
+_ACCOUNT_CHANGED = "The account signed in on this machine changed."
 
 
 async def _fetch_manifest(client: SellerClawConnectionClient) -> dict[str, Any]:
@@ -64,6 +68,12 @@ async def _fetch_manifest(client: SellerClawConnectionClient) -> dict[str, Any]:
             _log.info("fetch_edge_manifest_retry", attempt=attempt, error=str(exc)[:200])
             await asyncio.sleep(MANIFEST_FETCH_RETRY_S)
     raise AssertionError("unreachable")
+
+
+def _signed_in_user(data_dir: Path) -> UUID | None:
+    """None on a cloud machine, whose sign-in is in its environment and never changes."""
+    stored = CredentialsStorage(data_dir).load()
+    return stored.user_id if stored is not None else None
 
 
 def _manifest_failure(exc: Exception) -> str:
@@ -134,34 +144,17 @@ async def _execute_remote_command(
     if cmd in {"disconnect", "stop"}:
         outcome, err = await loop.run_in_executor(executor, container_mgr.stop)
         if outcome == "completed":
-            state_dir = Path(os.environ.get("OPENCLAW_STATE_DIR", "/home/node/.openclaw"))
-
-            def _full_backup(sd: Path = state_dir) -> bytes | None:
-                from sellerclaw_agent.cloud.state_backup import build_state_backup_archive
-
-                return build_state_backup_archive(sd)
-
-            try:
-                archive = await loop.run_in_executor(executor, _full_backup)
-                if archive is not None:
-                    await client.upload_state_backup(archive)
-            except Exception as exc:  # noqa: BLE001
-                _log.warning("edge_state_backup_after_stop_failed", error=str(exc)[:500])
-            # OpenClaw is down, so the WhatsApp session holds still: the one moment a copy can be
-            # taken without waiting for it to settle (a freshly linked account churns for minutes).
-            whatsapp_backup = get_whatsapp_session_backup_loop()
-            if whatsapp_backup is not None:
-                try:
-                    await whatsapp_backup.upload_now()
-                except Exception as exc:  # noqa: BLE001
-                    _log.warning("edge_whatsapp_backup_after_stop_failed", error=str(exc)[:500])
+            await back_up_sign_ins(client)
         return outcome, err
+    owner = _signed_in_user(data_dir)
     if cmd in {"start", "restart"}:
         try:
             mapping = await _fetch_manifest(client)
         except Exception as exc:  # noqa: BLE001 - surface as command failure
             _log.warning("fetch_edge_manifest_failed", error=_manifest_failure(exc))
             return "failed", _manifest_failure(exc)
+        if _signed_in_user(data_dir) != owner:
+            return "failed", _ACCOUNT_CHANGED
         storage = ManifestStorage(data_dir)
         try:
             storage.save(mapping)
@@ -176,6 +169,8 @@ async def _execute_remote_command(
             # Sign-ins restored after the first connect must be on disk before OpenClaw and the
             # browser read them — but the cloud expects this answer within a minute.
             await restore.wait()
+        if _signed_in_user(data_dir) != owner:
+            return "failed", _ACCOUNT_CHANGED
         if cmd == "start":
             fn = functools.partial(container_mgr.start, manifest)
         else:
@@ -187,6 +182,8 @@ async def _execute_remote_command(
         except Exception as exc:  # noqa: BLE001 - surface as command failure
             _log.warning("fetch_edge_manifest_failed", error=_manifest_failure(exc))
             return "failed", _manifest_failure(exc)
+        if _signed_in_user(data_dir) != owner:
+            return "failed", _ACCOUNT_CHANGED
         storage = ManifestStorage(data_dir)
         try:
             storage.save(mapping)

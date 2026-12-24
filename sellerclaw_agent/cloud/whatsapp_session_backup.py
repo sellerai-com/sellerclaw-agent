@@ -30,15 +30,17 @@ import shutil
 import tarfile
 import tempfile
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, Protocol
 
 import structlog
 
 from sellerclaw_agent.async_backoff import capped_exponential_backoff, sleep_until
+from sellerclaw_agent.cloud.sign_in_copies import BuildCopy, SendCopy, build_and_send
 
 _log = structlog.get_logger(__name__)
 
@@ -204,6 +206,8 @@ class WhatsappSessionBackupLoop:
     cloud: WhatsappSessionCloud
     #: True once the applied manifest says the owner disconnected WhatsApp.
     owner_disconnected: Callable[[], bool] = field(default=lambda: False)
+    #: What takes the copy to the cloud; it may keep it here (``PostConnectRestore.upload``).
+    upload_copy: Callable[[BuildCopy, SendCopy], Awaitable[bytes | None]] = build_and_send
     poll_seconds: float = POLL_SECONDS
     quiet_seconds: float = QUIET_SECONDS
     min_interval_seconds: float = MIN_INTERVAL_SECONDS
@@ -295,18 +299,13 @@ class WhatsappSessionBackupLoop:
         return await self._upload(fingerprint, now)
 
     async def _upload(self, fingerprint: tuple[tuple[str, int, int], ...], now: float) -> bool:
-        loop = asyncio.get_running_loop()
         try:
-            archive = await loop.run_in_executor(
-                None, build_whatsapp_session_archive, self.state_dir
+            archive = await self.upload_copy(
+                partial(build_whatsapp_session_archive, self.state_dir), self.cloud.upload_whatsapp_session
             )
         except SessionSnapshotUnstableError as exc:
             _log.info("whatsapp_session_snapshot_unstable", error=str(exc)[:200])
             return False
-        if archive is None:
-            return False
-        try:
-            await self.cloud.upload_whatsapp_session(archive)
         except Exception as exc:  # noqa: BLE001 - retried after a growing pause
             self._failures += 1
             pause = capped_exponential_backoff(
@@ -316,6 +315,8 @@ class WhatsappSessionBackupLoop:
             _log.warning(
                 "whatsapp_session_upload_failed", error=str(exc)[:300], retry_in_seconds=pause
             )
+            return False
+        if archive is None:
             return False
         self._uploaded = fingerprint
         self._uploaded_at = now

@@ -278,10 +278,12 @@ def test_get_health_unhealthy_when_ping_not_alive(
         app.dependency_overrides.clear()
 
 
-def test_get_health_degraded_when_command_executor_dead(
+@pytest.mark.parametrize("task", ["command_executor", "unified_sse"])
+def test_get_health_degraded_when_a_background_task_is_dead(
     tmp_path,
     monkeypatch,
     openclaw_manager_mock: MagicMock,
+    task: str,
 ) -> None:
     from sellerclaw_agent.server.runtime_registry import EdgeRuntimeRegistry
 
@@ -305,7 +307,8 @@ def test_get_health_degraded_when_command_executor_dead(
     app.dependency_overrides[get_openclaw_manager] = lambda: openclaw_manager_mock
 
     reg = EdgeRuntimeRegistry()
-    reg.mark_task_alive("command_executor", alive=False)
+    reg.add_task("unified_sse")
+    reg.mark_task_alive(task, alive=False)
     monkeypatch.setattr(
         "sellerclaw_agent.server.runtime_registry.get_runtime_registry",
         lambda: reg,
@@ -319,7 +322,7 @@ def test_get_health_degraded_when_command_executor_dead(
             assert body["session"]["signed_in"] is True
             assert body["tasks"]["ping_loop"]["alive"] is True
             assert body["tasks"]["chat_sse"]["alive"] is True
-            assert body["tasks"]["command_executor"]["alive"] is False
+            assert body["tasks"][task]["alive"] is False
     finally:
         app.dependency_overrides.clear()
 
@@ -829,7 +832,11 @@ def test_signing_out_forgets_the_previous_ping_errors(client: TestClient, monkey
         return None
 
     service.disconnect = _disconnect
+    manager = MagicMock()
+    manager.probe_openclaw_status.return_value = ("stopped", None)
+    manager.stop.return_value = ("completed", None)
     app.dependency_overrides[srv_app.get_cloud_auth_service] = lambda: service
+    app.dependency_overrides[srv_app.get_openclaw_manager] = lambda: manager
 
     response = client.post("/auth/disconnect", headers=_CONTROL_PLANE_AUTH)
 

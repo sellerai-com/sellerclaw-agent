@@ -41,7 +41,11 @@ class LastCommandState:
 
 @dataclass
 class EdgeRuntimeRegistry:
-    """Thread-safe snapshot of edge background task health (ping, executor, SSE)."""
+    """Thread-safe snapshot of edge background task health (ping, executor, SSE, monitors).
+
+    The four tasks below are always in ``/health``; every other loop joins with :meth:`add_task`
+    when the watchdog starts it.
+    """
 
     _lock: Lock = field(default_factory=Lock, repr=False)
     _tasks: dict[str, TaskRuntimeState] = field(
@@ -54,6 +58,10 @@ class EdgeRuntimeRegistry:
     )
     _last_dispatched_command_id: UUID | None = field(default=None, repr=False)
     _last_command: LastCommandState | None = field(default=None, repr=False)
+
+    def add_task(self, name: str) -> None:
+        with self._lock:
+            self._tasks.setdefault(name, TaskRuntimeState())
 
     def mark_task_alive(self, name: str, *, alive: bool) -> None:
         with self._lock:
@@ -78,13 +86,15 @@ class EdgeRuntimeRegistry:
             s.last_error_code = code
             s.alive = True
 
-    def reset_ping_errors(self) -> None:
-        """Forget the ping errors of a previous sign-in: they described another token (account)."""
+    def forget_previous_sign_in(self) -> None:
+        """A new sign-in starts over: the ping errors and the last command (a ``disconnect`` when the
+        agent moved away) belonged to another token."""
         with self._lock:
             s = self._tasks["ping_loop"]
             s.consecutive_errors = 0
             s.last_error = None
             s.last_error_code = None
+            self._last_command = None
 
     def mark_executor_command(self, *, command_id: UUID | None) -> None:
         with self._lock:

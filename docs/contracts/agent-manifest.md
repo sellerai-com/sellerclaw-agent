@@ -23,7 +23,7 @@ The archive is reproducible for a given manifest: the agent always rebuilds it f
 
 ## Auth
 
-Requests to `POST /manifest`, `GET /manifest`, `GET /bundle/archive`, `GET /commands/history`, `POST /openclaw/*`, and the control-plane auth routes (`POST /auth/connect`, `GET /auth/status`, `POST /auth/disconnect`, `POST /auth/device/start`, `GET /auth/device/poll`) are protected by a **local control-plane** bearer token (not the cloud agent token):
+Requests to `POST /manifest`, `GET /manifest`, `GET /bundle/archive`, `GET /commands/history`, `POST /openclaw/*`, and the control-plane auth routes (`POST /auth/connect`, `GET /auth/status`, `POST /auth/disconnect`, `POST /auth/device/start`, `GET /auth/device/poll`, `POST /auth/token`) and `/activity` are protected by a **local control-plane** bearer token (not the cloud agent token):
 
 ```http
 Authorization: Bearer <SELLERCLAW_LOCAL_API_KEY>

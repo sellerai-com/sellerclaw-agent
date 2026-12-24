@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import os
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
@@ -9,13 +10,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query
+from pydantic import ValidationError
 from starlette.responses import Response
 
 from sellerclaw_agent.bundle import GatewayArchivePayload, build_gateway_archive
 from sellerclaw_agent.bundle.builder import BundleBuilder
 from sellerclaw_agent.bundle.manifest import GenericManifest, bundle_manifest_from_mapping
-from sellerclaw_agent.cloud.auth_client import SellerClawAuthClient
+from sellerclaw_agent.cloud.auth_client import AgentAuthResult, SellerClawAuthClient
 from sellerclaw_agent.cloud.connection_state import EdgeSessionStorage
 from sellerclaw_agent.cloud.credentials import CredentialsStorage
 from sellerclaw_agent.cloud.connection_client import SellerClawConnectionClient
@@ -27,6 +29,7 @@ from sellerclaw_agent.cloud.exceptions import (
 )
 from sellerclaw_agent.cloud.service import AuthStatus, CloudAuthService
 from sellerclaw_agent.cloud.settings import get_sellerclaw_web_url
+from sellerclaw_agent.cloud.state_owner import StateOwner
 from sellerclaw_agent.cloud.supervisor_manager import (
     REJECT_ALREADY_RUNNING,
     SupervisorContainerManager,
@@ -36,7 +39,12 @@ from sellerclaw_agent.cloud.supervisor_manager import (
 from sellerclaw_agent.server.command_history import CommandHistoryStorage
 from sellerclaw_agent.server.deps import require_local_api_key
 from sellerclaw_agent.server.local_api_key import get_local_api_key
-from sellerclaw_agent.server import ai_subscription_routes, cron_routes, media_upload
+from sellerclaw_agent.server import (
+    account_change,
+    ai_subscription_routes,
+    cron_routes,
+    media_upload,
+)
 from sellerclaw_agent.server.secrets_store import get_secrets
 from sellerclaw_agent.server.schemas import (
     AuthStatusResponse,
@@ -52,6 +60,7 @@ from sellerclaw_agent.server.schemas import (
     OpenClawStatusResponse,
     SaveManifestRequest,
     SaveManifestResponse,
+    SignInRequest,
 )
 from sellerclaw_agent.server.storage import ManifestStorage
 
@@ -100,6 +109,8 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
             write_cli_config(token=_env_token)
 
+    StateOwner(data_dir).remember_signed_in()
+
     stop = asyncio.Event()
     background_holders: list[dict[str, Any]] = []
     supervisor_executor: ThreadPoolExecutor | None = None
@@ -129,6 +140,7 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
         command_queue: asyncio.Queue[RemoteCommandWork] = asyncio.Queue(maxsize=8)
         result_store = CommandResultStore()
         supervisor_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sellerclaw_supervisor")
+        _app.state.supervisor_executor = supervisor_executor
 
         background_holders.append(
             start_watched_background(
@@ -186,6 +198,8 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
                 ),
             )
         from sellerclaw_agent.cloud.connection_client import SellerClawConnectionClient
+        from sellerclaw_agent.cloud.restore_after_connect import upload_copy
+        from sellerclaw_agent.cloud.sign_in_copies import WHATSAPP
         from sellerclaw_agent.cloud.state_backup import default_openclaw_state_dir
         from sellerclaw_agent.cloud.whatsapp_channel import get_whatsapp_status_monitor
         from sellerclaw_agent.cloud.whatsapp_session_backup import (
@@ -226,6 +240,9 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
         def _whatsapp_disconnected() -> bool:
             try:
+                if _saved_before_this_sign_in(manifests.manifest_path, data_dir):
+                    # The agent worked elsewhere since: the owner may have linked WhatsApp there.
+                    return False
                 return whatsapp_disconnected_in(manifests.load())
             except (OSError, ValueError):  # a manifest being rewritten: decide next tick
                 return False
@@ -234,6 +251,7 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
             state_dir=default_openclaw_state_dir(),
             cloud=SellerClawConnectionClient(credentials_storage=CredentialsStorage(data_dir)),
             owner_disconnected=_whatsapp_disconnected,
+            upload_copy=functools.partial(upload_copy, WHATSAPP),
         )
         install_whatsapp_session_backup_loop(whatsapp_session_backup)
         background_holders.append(
@@ -270,7 +288,15 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
         if supervisor_executor is not None:
+            _app.state.supervisor_executor = None
             supervisor_executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _saved_before_this_sign_in(path: Path, data_dir: Path) -> bool:
+    try:
+        return path.stat().st_mtime_ns < CredentialsStorage(data_dir).credentials_path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return False
 
 
 _GOING_OFFLINE_TIMEOUT_SECONDS = 5.0
@@ -400,14 +426,9 @@ async def health() -> dict[str, Any]:
 
     tasks = registry.snapshot_tasks()
     last_command = registry.snapshot_last_command()
-    ping_alive = bool(tasks.get("ping_loop", {}).get("alive", True))
-    exec_alive = bool(tasks.get("command_executor", {}).get("alive", True))
-    chat_alive = bool(tasks.get("chat_sse", {}).get("alive", True))
-    hooks_alive = bool(tasks.get("hooks_sse", {}).get("alive", True))
-
-    if not ping_alive:
+    if not tasks["ping_loop"]["alive"]:
         overall = "unhealthy"
-    elif not session_payload["connected"] or not exec_alive or not chat_alive or not hooks_alive:
+    elif not session_payload["connected"] or not all(task["alive"] for task in tasks.values()):
         overall = "degraded"
     else:
         overall = "healthy"
@@ -422,7 +443,7 @@ async def health() -> dict[str, Any]:
     }
 
 
-def _forget_previous_ping_errors() -> None:
+def _forget_previous_sign_in() -> None:
     """A new sign-in (or a sign-out) starts over: the last ping error belonged to the old token.
 
     Without this ``login`` could read a refusal the previous account got (``agent_runs_in_cloud``)
@@ -432,7 +453,39 @@ def _forget_previous_ping_errors() -> None:
 
     registry = get_runtime_registry()
     if registry is not None:
-        registry.reset_ping_errors()
+        registry.forget_previous_sign_in()
+
+
+def _supervisor_executor() -> ThreadPoolExecutor | None:
+    """The one thread the cloud's commands run on; None without the edge tasks."""
+    return getattr(app.state, "supervisor_executor", None)
+
+
+async def _signed_in(
+    result: AgentAuthResult, *, service: CloudAuthService, manager: SupervisorContainerManager
+) -> AuthStatusResponse:
+    """Every way to sign in ends here."""
+    try:
+        status = await account_change.sign_in(
+            result,
+            service=service,
+            manager=manager,
+            data_dir=_get_data_dir(),
+            supervisor=_supervisor_executor(),
+        )
+    except account_change.PreviousAccountInTheWayError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "code": "previous_account_in_the_way",
+                "message": (
+                    "The previous account's agent could not be cleared off this computer. "
+                    "Restart SellerClaw on it and sign in again."
+                ),
+            },
+        ) from exc
+    _forget_previous_sign_in()
+    return _to_response(status)
 
 
 def _to_response(s: AuthStatus) -> AuthStatusResponse:
@@ -483,35 +536,60 @@ async def auth_device_start(
 @control_plane.get("/auth/device/poll", response_model=DevicePollResponse)
 async def auth_device_poll(
     service: Annotated[CloudAuthService, Depends(get_cloud_auth_service)],
+    manager: Annotated[SupervisorContainerManager, Depends(get_openclaw_manager)],
     device_code: str = Query(..., min_length=1),
 ) -> DevicePollResponse:
     try:
-        status = await service.poll_device_flow(device_code=device_code)
+        result = await service.poll_device_flow(device_code=device_code)
     except CloudAuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except CloudDevicePollTerminalError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except CloudConnectionError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    if status is None:
+    if result is None:
         return DevicePollResponse(status="pending", auth=None)
-    _forget_previous_ping_errors()
-    return DevicePollResponse(status="completed", auth=_to_response(status))
+    return DevicePollResponse(status="completed", auth=await _signed_in(result, service=service, manager=manager))
 
 
 @control_plane.post("/auth/connect", response_model=AuthStatusResponse)
 async def auth_connect(
     body: ConnectRequest,
     service: Annotated[CloudAuthService, Depends(get_cloud_auth_service)],
+    manager: Annotated[SupervisorContainerManager, Depends(get_openclaw_manager)],
 ) -> AuthStatusResponse:
     try:
-        status = await service.connect(email=body.email, password=body.password)
+        result = await service.log_in(email=body.email, password=body.password)
     except CloudAuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except CloudConnectionError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    _forget_previous_ping_errors()
-    return _to_response(status)
+    return await _signed_in(result, service=service, manager=manager)
+
+
+@control_plane.post("/auth/token", response_model=AuthStatusResponse)
+async def auth_token(
+    body: Annotated[dict[str, Any], Body()],
+    service: Annotated[CloudAuthService, Depends(get_cloud_auth_service)],
+    manager: Annotated[SupervisorContainerManager, Depends(get_openclaw_manager)],
+) -> AuthStatusResponse:
+    """Take a sign-in the SellerClaw desktop program made before this agent was installed."""
+    try:
+        sign_in = SignInRequest.model_validate(body)
+    except ValidationError as exc:
+        # Our own answer names the fields only: FastAPI's would quote the body, token included.
+        fields = ", ".join(sorted({str(error["loc"][0]) for error in exc.errors()}))
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_sign_in", "message": f"Missing or malformed: {fields}."},
+        ) from None
+    result = AgentAuthResult(
+        agent_token=sign_in.agent_token,
+        user_id=sign_in.user_id,
+        user_email=sign_in.user_email,
+        user_name=sign_in.user_name,
+    )
+    return await _signed_in(result, service=service, manager=manager)
 
 
 @control_plane.get("/auth/status", response_model=AuthStatusResponse)
@@ -524,9 +602,12 @@ def auth_status(
 @control_plane.post("/auth/disconnect", response_model=DisconnectResponse)
 async def auth_disconnect(
     service: Annotated[CloudAuthService, Depends(get_cloud_auth_service)],
+    manager: Annotated[SupervisorContainerManager, Depends(get_openclaw_manager)],
 ) -> DisconnectResponse:
-    await service.disconnect()
-    _forget_previous_ping_errors()
+    await account_change.sign_out(
+        service=service, manager=manager, data_dir=_get_data_dir(), supervisor=_supervisor_executor()
+    )
+    _forget_previous_sign_in()
     return DisconnectResponse(status="ok")
 
 

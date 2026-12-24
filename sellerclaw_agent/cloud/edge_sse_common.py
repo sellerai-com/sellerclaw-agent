@@ -9,6 +9,8 @@ from typing import Any
 
 import httpx
 
+from sellerclaw_agent.cloud.agent_bearer import resolve_agent_bearer_token
+from sellerclaw_agent.cloud.credentials import CredentialsStorage
 from sellerclaw_agent.cloud.exceptions import (
     CloudAgentSuspendedError,
     CloudAuthError,
@@ -26,6 +28,15 @@ OPENCLAW_PROBE_ERROR_TTL_SEC = 15.0
 
 # (running, status, error) — whether OpenClaw is up, plus the raw status/error for logging.
 OpenClawGate = Callable[[], Awaitable[tuple[bool, str, str | None]]]
+
+# Whether the sign-in a stream was opened with is still the one of this machine.
+StillCurrent = Callable[[], bool]
+
+
+def while_signed_in_with(bearer: str, credentials: CredentialsStorage) -> StillCurrent:
+    """The cloud keeps an open stream until its token is refused, and that may be never: after a
+    sign-in as somebody else both accounts' events would reach the same OpenClaw."""
+    return lambda: resolve_agent_bearer_token(credentials) == bearer
 
 
 def make_openclaw_gate(supervisor_mgr: SupervisorContainerManager) -> OpenClawGate:

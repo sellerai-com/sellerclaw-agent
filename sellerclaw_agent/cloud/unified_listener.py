@@ -40,7 +40,13 @@ from sellerclaw_agent.cloud.connection_state import EdgeSessionStorage
 from sellerclaw_agent.cloud.credentials import CredentialsStorage
 from sellerclaw_agent.cloud.cron_commands import CronCommandDispatcher
 from sellerclaw_agent.cloud.cron_standby import get_cron_standby
-from sellerclaw_agent.cloud.edge_sse_common import OpenClawGate, make_openclaw_gate, raise_for_edge_sse_status
+from sellerclaw_agent.cloud.edge_sse_common import (
+    OpenClawGate,
+    StillCurrent,
+    make_openclaw_gate,
+    raise_for_edge_sse_status,
+    while_signed_in_with,
+)
 from sellerclaw_agent.cloud.exceptions import (
     CloudAgentSuspendedError,
     CloudAuthError,
@@ -108,6 +114,7 @@ async def _consume_unified_sse(
     openclaw_gate: OpenClawGate,
     dedup: _MessageIdDedup,
     stop: asyncio.Event,
+    still_current: StillCurrent,
     cron_commands: CronCommandDispatcher | None = None,
     session_questions: SessionQuestionDispatcher | None = None,
 ) -> None:
@@ -120,7 +127,7 @@ async def _consume_unified_sse(
         async with client.stream("GET", url, headers=headers, params=params) as response:
             await raise_for_edge_sse_status(response, label="edge_sse")
             async for event_name, data in iter_sse_events(response):
-                if stop.is_set():
+                if stop.is_set() or not still_current():
                     break
                 if event_name == "heartbeat":
                     continue
@@ -206,6 +213,9 @@ async def run_edge_unified_sse_loop(
         # anything queued while we waited.
         if not await _wait_until_openclaw_ready(openclaw_gate, stop):
             continue
+        still_current = while_signed_in_with(bearer, creds_storage)
+        if not still_current():
+            continue
         backoff = 2.0
 
         try:
@@ -229,6 +239,7 @@ async def run_edge_unified_sse_loop(
                         openclaw_gate=openclaw_gate,
                         dedup=dedup,
                         stop=stop,
+                        still_current=still_current,
                         cron_commands=cron_commands,
                         session_questions=session_questions,
                     )

@@ -49,9 +49,15 @@ class _LocalAgent:
     def __init__(self, *, start: list[Any], poll: list[Any]) -> None:
         self.answers = {"/auth/device/start": start, "/auth/device/poll": poll}
         self.calls = {"/auth/device/start": 0, "/auth/device/poll": 0}
+        self.read_timeouts: dict[str, float] = {}
+
+    def add(self, path: str, answer: Any) -> None:
+        self.answers[path] = [answer]
+        self.calls[path] = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        self.read_timeouts[path] = request.extensions["timeout"]["read"]
         answers = self.answers[path]
         answer = answers[min(self.calls[path], len(answers) - 1)]
         self.calls[path] += 1
@@ -171,3 +177,30 @@ def test_getting_a_code_gives_up_after_its_tries(local_agent) -> None:
     assert agent.calls["/auth/device/start"] == cli.DEVICE_START_ATTEMPTS
     assert agent.calls["/auth/device/poll"] == 0
     assert "We can't reach the SellerClaw cloud right now." in console.export_text()
+
+
+def test_an_account_change_is_waited_for(local_agent) -> None:
+    """The local agent stops OpenClaw before it answers, which takes up to a minute and a half."""
+    done = httpx.Response(200, json={"status": "ok"})
+    agent = local_agent(start=[_START_OK], poll=[_COMPLETED])
+    agent.add("/auth/disconnect", done)
+    agent.add("/auth/connect", done)
+
+    assert cli._logout(_console(), "http://agent") == 0
+    assert cli._connect_password(_console(), "http://agent", "u@example.com", "pw") is True
+    cli._device_flow(_console(), "http://agent", open_browser=False)
+
+    for path in ("/auth/disconnect", "/auth/connect", "/auth/device/poll"):
+        assert agent.read_timeouts[path] >= 90, path
+
+
+def test_a_computer_that_cannot_change_accounts_ends_the_sign_in_with_the_reason(local_agent) -> None:
+    refused = {"detail": {"code": "previous_account_in_the_way", "message": "Restart the agent and sign in again."}}
+    agent = local_agent(start=[_START_OK], poll=[httpx.Response(500, json=refused)])
+    console = _console()
+
+    with pytest.raises(SystemExit):
+        cli._device_flow(console, "http://agent", open_browser=False)
+
+    assert agent.calls["/auth/device/poll"] == 1, "the code is spent: asking again would only say so"
+    assert "Restart the agent and sign in again." in console.export_text()

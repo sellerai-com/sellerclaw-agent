@@ -42,6 +42,15 @@ class AuthStatusResponse(BaseModel):
     connected_at: str | None = None
 
 
+class SignInRequest(BaseModel):
+    """A finished sign-in handed to ``POST /auth/token``: what ``/agent/auth/device/token`` answered."""
+
+    agent_token: str = Field(..., pattern=r"^sca_[A-Za-z0-9_-]+$")
+    user_id: UUID
+    user_email: str = Field(..., min_length=1)
+    user_name: str
+
+
 class DeviceStartResponse(BaseModel):
     """Device authorization session started (SellerClaw /auth/device/code)."""
 

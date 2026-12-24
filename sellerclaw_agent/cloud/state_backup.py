@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import os
 import tarfile
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -153,6 +154,27 @@ def restore_state_backup(state_dir: Path, archive: bytes) -> RestoreOutcome:
             dest.write_bytes(extracted.read())
             restored += 1
     return RestoreOutcome(restored=restored, skipped=skipped)
+
+
+def replace_browser_sign_ins(state_dir: Path, archive: bytes) -> int:
+    """Swap the browser profiles for the ones in ``archive``; return how many files it held.
+
+    The old profile goes whole: Chrome keeps journals and logs next to its databases, and an old one
+    beside a new database would be replayed into it. An archive without sign-ins replaces nothing.
+    """
+    with tempfile.TemporaryDirectory(
+        prefix=".browser-restore-", dir=state_dir, ignore_cleanup_errors=True
+    ) as scratch:
+        new, old = Path(scratch, "new"), Path(scratch, "old")
+        restored = restore_state_backup(new, archive).restored
+        if not restored:
+            return 0
+        for root in _BROWSER_PROFILE_ROOTS:
+            for source, target in ((state_dir / root, old / root), (new / root, state_dir / root)):
+                if source.is_dir():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(source, target)
+    return restored
 
 
 def state_dir_has_restoreable_data(state_dir: Path) -> bool:

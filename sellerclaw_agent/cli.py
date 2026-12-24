@@ -833,10 +833,14 @@ def _place_status_line(error_code: str | None) -> str:
     return ""
 
 
+#: Signing out, and signing in as somebody else, stop OpenClaw before they answer.
+ACCOUNT_CHANGE_TIMEOUT_S = 180.0
+
+
 def _logout(console: Console, base_url: str) -> int:
     try:
         headers = _local_control_plane_auth_headers(base_url)
-        with sync_client(timeout=15.0) as client:
+        with sync_client(timeout=ACCOUNT_CHANGE_TIMEOUT_S) as client:
             r = client.post(f"{base_url}/auth/disconnect", headers=headers)
             r.raise_for_status()
     except httpx.ConnectError:
@@ -865,7 +869,7 @@ def _connect_password(console: Console, base_url: str, email: str, password: str
         transient=True,
     ):
         headers = _local_control_plane_auth_headers(base_url)
-        with sync_client(timeout=60.0) as client:
+        with sync_client(timeout=ACCOUNT_CHANGE_TIMEOUT_S) as client:
             r = client.post(
                 f"{base_url}/auth/connect",
                 json={"email": email, "password": password},
@@ -988,7 +992,7 @@ def _device_flow(console: Console, base_url: str, *, open_browser: bool = True) 
         task_id = progress.add_task(_WAITING_FOR_CONFIRMATION, total=None)
         poll_headers = _local_control_plane_auth_headers(base_url)
         failures = 0
-        with sync_client(timeout=30.0) as client:
+        with sync_client(timeout=ACCOUNT_CHANGE_TIMEOUT_S) as client:
             while time.monotonic() < deadline:
                 pr: httpx.Response | None
                 try:

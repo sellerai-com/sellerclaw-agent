@@ -46,14 +46,14 @@ class _FakeAuthClient:
 
 
 @pytest.mark.asyncio
-async def test_connect_persists_and_returns_status(tmp_path: Path) -> None:
+async def test_an_accepted_sign_in_is_kept(tmp_path: Path) -> None:
     session = EdgeSessionStorage(tmp_path)
     svc = CloudAuthService(
         auth_client=_FakeAuthClient(),
         credentials_storage=CredentialsStorage(tmp_path),
         session_storage=session,
     )
-    status = await svc.connect(email="a@b.c", password="p")
+    status = svc.accept_sign_in(await svc.log_in(email="a@b.c", password="p"))
     assert status.connected is True
     assert status.user_id == _UID
     assert status.user_email == "a@b.c"
@@ -65,14 +65,14 @@ async def test_connect_persists_and_returns_status(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_connect_raises_on_auth_failure(tmp_path: Path) -> None:
+async def test_log_in_raises_on_auth_failure(tmp_path: Path) -> None:
     svc = CloudAuthService(
         auth_client=_FakeAuthClient(fail=True),
         credentials_storage=CredentialsStorage(tmp_path),
         session_storage=EdgeSessionStorage(tmp_path),
     )
     with pytest.raises(CloudAuthError, match="Invalid credentials"):
-        await svc.connect(email="a@b.c", password="wrong")
+        await svc.log_in(email="a@b.c", password="wrong")
 
 
 def test_get_status_disconnected(tmp_path: Path) -> None:
@@ -116,7 +116,7 @@ async def test_disconnect_calls_cloud_and_clears_local(tmp_path: Path, monkeypat
         credentials_storage=CredentialsStorage(tmp_path),
         session_storage=session,
     )
-    await svc.connect(email="a@b.c", password="p")
+    svc.accept_sign_in(await svc.log_in(email="a@b.c", password="p"))
     assert svc.get_status().connected is True
     assert session.load() is not None
 

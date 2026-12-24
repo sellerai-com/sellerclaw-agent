@@ -22,6 +22,7 @@ def start_watched_background(
 ) -> dict[str, Any]:
     """Run ``factory()`` as a background task; restart on crash up to ``MAX_TASK_RESTARTS``."""
     holder: dict[str, Any] = {"task": None, "restart_count": 0}
+    registry.add_task(name)
 
     def spawn() -> None:
         async def _runner() -> None:

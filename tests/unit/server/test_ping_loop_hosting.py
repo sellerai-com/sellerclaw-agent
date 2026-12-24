@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -60,10 +62,14 @@ async def _run_loop(
     client: MagicMock,
     openclaw_status: str = "stopped",
     session: Any = None,
+    sessions: list[Any] | None = None,
+    credentials: MagicMock | None = None,
     restore: _FakeRestore | None = None,
     result_store: CommandResultStore | None = None,
     sleeps: list[float] | None = None,
+    on_sleep: Callable[[_Loop], bool] | None = None,
 ) -> _Loop:
+    """One round of the loop; ``on_sleep`` sees each pause and answers whether to go on."""
     monkeypatch.setenv("SELLERCLAW_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("AGENT_API_KEY", raising=False)
     stop = asyncio.Event()
@@ -71,9 +77,9 @@ async def _run_loop(
     registry = EdgeRuntimeRegistry()
 
     session_storage = MagicMock()
-    session_storage.load = MagicMock(return_value=session)
+    session_storage.load = MagicMock(return_value=session, side_effect=sessions)
     creds_storage = MagicMock()
-    creds_storage.load = MagicMock(return_value=MagicMock(agent_token="sca_test_token"))
+    creds_storage.load = credentials or MagicMock(return_value=MagicMock(agent_token="sca_test_token"))
     container_mgr = MagicMock()
     container_mgr.probe_openclaw_status = MagicMock(return_value=(openclaw_status, None))
     container_mgr.probe_browser_status = MagicMock(
@@ -94,10 +100,18 @@ async def _run_loop(
     )
     monkeypatch.setattr("sellerclaw_agent.server.ping_loop.agent_activity_ping_payload", MagicMock(return_value=None))
 
+    loop = _Loop(
+        registry=registry,
+        container_mgr=container_mgr,
+        session_storage=session_storage,
+        creds_storage=creds_storage,
+    )
+
     async def _one_round(_stop: asyncio.Event, seconds: float) -> None:
         if sleeps is not None:
             sleeps.append(seconds)
-        stop.set()
+        if on_sleep is None or not on_sleep(loop):
+            stop.set()
         await asyncio.sleep(0)
 
     monkeypatch.setattr("sellerclaw_agent.server.ping_loop.sleep_until", _one_round)
@@ -115,12 +129,7 @@ async def _run_loop(
         timeout=2.0,
     )
     executor.shutdown(wait=False, cancel_futures=True)
-    return _Loop(
-        registry=registry,
-        container_mgr=container_mgr,
-        session_storage=session_storage,
-        creds_storage=creds_storage,
-    )
+    return loop
 
 
 def _connecting_client() -> MagicMock:
@@ -256,6 +265,7 @@ async def test_a_revoked_token_stops_openclaw(
     """The agent moved elsewhere: Telegram and WhatsApp must not answer from two machines."""
     client = MagicMock()
     client.ping = AsyncMock(side_effect=CloudAuthError("Invalid agent token.", status_code=401))
+    client.disconnect = AsyncMock(side_effect=CloudAuthError("Invalid agent token.", status_code=401))
 
     loop = await _run_loop(
         monkeypatch=monkeypatch, tmp_path=tmp_path, client=client, session=_Sess(), openclaw_status=openclaw_status
@@ -264,6 +274,35 @@ async def test_a_revoked_token_stops_openclaw(
     loop.creds_storage.clear.assert_called_once()
     loop.session_storage.clear.assert_called_once()
     assert loop.container_mgr.stop.call_count == (1 if stops else 0)
+
+
+async def test_a_refused_old_token_does_not_undo_a_new_sign_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The owner signs in while a request with the token before it is on its way."""
+    client = MagicMock()
+
+    async def refused_after_a_new_sign_in(**_kwargs: Any) -> None:
+        credentials.return_value = MagicMock(agent_token="sca_new")
+        raise CloudAuthError("Invalid agent token.", status_code=401)
+
+    client.ping = AsyncMock(side_effect=refused_after_a_new_sign_in)
+    client.connect = AsyncMock(side_effect=CloudConnectionError("network down"))
+    credentials = MagicMock(return_value=MagicMock(agent_token="sca_test_token"))
+
+    loop = await _run_loop(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        client=client,
+        sessions=[_Sess(), None],
+        credentials=credentials,
+        openclaw_status="running",
+    )
+
+    client.ping.assert_awaited_once()
+    client.connect.assert_awaited_once()
+    loop.creds_storage.clear.assert_not_called()
+    loop.container_mgr.stop.assert_not_called()
 
 
 async def test_a_non_401_auth_error_leaves_openclaw_running(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -337,6 +376,124 @@ async def test_no_restore_without_a_fresh_connect(
     if connect_error is not None:
         client.connect = AsyncMock(side_effect=connect_error)
 
-    await _run_loop(monkeypatch=monkeypatch, tmp_path=tmp_path, client=client, session=session, restore=restore)
+    await _run_loop(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        client=client,
+        session=session,
+        openclaw_status="stopped" if session is None else "running",
+        restore=restore,
+    )
 
     assert restore.started == []
+
+
+async def test_a_moved_away_agent_waits_for_a_new_sign_in_and_connects_with_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The goodbye retires the token, so the loop is quiet until the owner signs in here again."""
+    client = _connecting_client()
+    client.disconnect = AsyncMock()
+    # The answer to the cloud's command goes out with a ping; the next one follows the new connect.
+    result_store = CommandResultStore()
+    work = RemoteCommandWork(
+        command_id=UUID("dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+        command_type="disconnect",
+        issued_at=datetime(2026, 12, 24, tzinfo=UTC),
+        received_at_iso="2026-12-24T00:00:00+00:00",
+        instance_id=_INSTANCE,
+        protocol_version=AGENT_PROTOCOL_VERSION,
+    )
+    await result_store.set_pending_ack(
+        CompletedRemoteCommand(work=work, outcome="completed", error=None, executed_at_iso="2026-12-24T00:00:01+00:00")
+    )
+    waits: list[int] = []
+
+    def sign_in_after_a_while(loop: _Loop) -> bool:
+        waits.append(client.connect.await_count)
+        loop.session_storage.load.return_value = None
+        if len(waits) == 3:
+            loop.creds_storage.load.return_value = MagicMock(agent_token="sca_new")
+        return len(waits) <= 3
+
+    await _run_loop(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        client=client,
+        session=_Sess(),
+        result_store=result_store,
+        on_sleep=sign_in_after_a_while,
+    )
+
+    client.disconnect.assert_awaited_once()
+    assert waits == [0, 0, 0, 1]
+
+
+async def test_a_killed_agent_closes_its_old_session_and_connects_anew(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The cloud starts OpenClaw on a connect only, and it still takes pings for the old session."""
+    old = MagicMock(agent_instance_id=UUID("dddddddd-dddd-4ddd-8ddd-dddddddddddd"), protocol_version=10)
+    new = MagicMock(agent_instance_id=_INSTANCE, protocol_version=10)
+    client = _connecting_client()
+    client.disconnect = AsyncMock(side_effect=[CloudConnectionError("no network yet"), None])
+    rounds: list[float] = []
+
+    loop = await _run_loop(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        client=client,
+        # The network comes up a round later; the third round goes on with the new session.
+        sessions=[old, old, new, new],
+        sleeps=rounds,
+        on_sleep=lambda _loop: len(rounds) < 3,
+    )
+
+    assert client.disconnect.await_count == 2
+    client.disconnect.assert_awaited_with(agent_instance_id=old.agent_instance_id, revoke_tokens=False)
+    loop.session_storage.clear.assert_called_once()
+    client.connect.assert_awaited_once()
+    assert client.connect.await_args.kwargs["openclaw_status"] == "stopped"
+    assert [call.kwargs["agent_instance_id"] for call in client.ping.await_args_list] == [_INSTANCE, _INSTANCE]
+
+
+@pytest.mark.parametrize("openclaw_status", ["running", "starting"])
+async def test_a_restarted_control_process_keeps_the_session_of_a_working_openclaw(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, openclaw_status: str
+) -> None:
+    session = MagicMock(agent_instance_id=_INSTANCE, protocol_version=10)
+    client = _connecting_client()
+    client.disconnect = AsyncMock()
+
+    await _run_loop(
+        monkeypatch=monkeypatch, tmp_path=tmp_path, client=client, session=session, openclaw_status=openclaw_status
+    )
+
+    client.disconnect.assert_not_awaited()
+    client.connect.assert_not_awaited()
+    assert client.ping.await_args.kwargs["agent_instance_id"] == _INSTANCE
+
+
+async def test_an_openclaw_that_was_stopped_later_does_not_end_the_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = MagicMock(agent_instance_id=_INSTANCE, protocol_version=10)
+    client = _connecting_client()
+    client.disconnect = AsyncMock()
+
+    def stopped_by_the_owner(loop: _Loop) -> bool:
+        loop.container_mgr.probe_openclaw_status.return_value = ("stopped", None)
+        return client.ping.await_count < 2
+
+    await _run_loop(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        client=client,
+        session=session,
+        openclaw_status="running",
+        on_sleep=stopped_by_the_owner,
+    )
+
+    assert client.ping.await_count == 2
+    client.disconnect.assert_not_awaited()
+    client.connect.assert_not_awaited()

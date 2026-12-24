@@ -32,6 +32,7 @@ from sellerclaw_agent.cloud.connection_client import (
 from sellerclaw_agent.cloud.connection_state import EdgeSessionStorage
 from sellerclaw_agent.cloud.cron_standby import CronStandby, get_cron_standby
 from sellerclaw_agent.cloud.restore_after_connect import PostConnectRestore, get_post_connect_restore
+from sellerclaw_agent.cloud.sign_in_backup import back_up_browser_sign_ins
 from sellerclaw_agent.cloud.state_backup import read_applied_config_version
 from sellerclaw_agent.cloud.credentials import CredentialsStorage
 from sellerclaw_agent.cloud.settings import get_openclaw_version
@@ -146,6 +147,14 @@ async def _stop_openclaw_token_revoked(
         _log.warning("edge_token_revoked_openclaw_stop_failed", outcome=outcome, error=(err or "")[:300])
 
 
+async def _wait_for_a_new_sign_in(stop: asyncio.Event, creds_storage: CredentialsStorage) -> None:
+    """The owner moved the agent away and the goodbye retired this token: stay quiet until someone
+    signs in here anew. A cloud machine's token never changes, so it is quiet until it is destroyed."""
+    retired = resolve_agent_bearer_token(creds_storage)
+    while not stop.is_set() and resolve_agent_bearer_token(creds_storage) == retired:
+        await sleep_until(stop, ping_interval_success())
+
+
 async def run_edge_ping_loop(
     stop: asyncio.Event,
     *,
@@ -174,10 +183,13 @@ async def run_edge_ping_loop(
     consecutive_errors = 0
     dispatched_command_id: UUID | None = registry.get_last_dispatched_command_id()
     last_backup_at = time.monotonic()
+    # A session found at the start of this process belongs to the process before it.
+    session_is_ours = False
 
     while not stop.is_set():
         sleep_seconds = ping_interval_success()
-        if resolve_agent_bearer_token(creds_storage) is None:
+        bearer = resolve_agent_bearer_token(creds_storage)
+        if bearer is None:
             await sleep_until(stop, sleep_seconds)
             continue
 
@@ -224,7 +236,7 @@ async def run_edge_ping_loop(
                     except (CloudAuthError, CloudConnectionError) as exc:
                         _log.warning("edge_disconnect_notify_failed", error=str(exc))
                     session_storage.clear()
-                    break
+                    await _wait_for_a_new_sign_in(stop, creds_storage)
             else:
                 consecutive_errors += 1
                 sleep_seconds = ping_interval_after_error(consecutive_errors)
@@ -245,6 +257,16 @@ async def run_edge_ping_loop(
         sess = session_storage.load()
         instance_id: UUID
         try:
+            if sess is not None and not session_is_ours and openclaw_status == "stopped":
+                # Killed without a goodbye (a power cut, a crash of the computer). The cloud still
+                # takes pings for that session, but it starts OpenClaw only on a connect: going on
+                # with the old one would leave the agent online and idle for good. Said goodbye to,
+                # it does not hold the new connect up either.
+                _log.info("edge_session_of_a_killed_process_closed")
+                await client.disconnect(agent_instance_id=sess.agent_instance_id, revoke_tokens=False)
+                session_storage.clear()
+                sess = None
+            session_is_ours = True
             if sess is None:
                 conn = await client.connect(
                     agent_version=__version__,
@@ -313,6 +335,9 @@ async def run_edge_ping_loop(
             await sleep_until(stop, 2.0)
             continue
         except CloudAuthError as exc:
+            if resolve_agent_bearer_token(creds_storage) != bearer:
+                # The refused token is not the one signed in now.
+                continue
             if getattr(exc, "status_code", None) == 401:
                 session_storage.clear()
                 creds_storage.clear()
@@ -359,26 +384,14 @@ async def run_edge_ping_loop(
         await _reconcile_cron_standby(standby, openclaw_status)
 
         if time.monotonic() - last_backup_at >= _PERIODIC_STATE_BACKUP_SECONDS:
-            state_dir = Path(os.environ.get("OPENCLAW_STATE_DIR", "/home/node/.openclaw"))
-
             # Periodic as well as after-stop: a machine lost abruptly never reaches the
             # backup-after-stop path, which would otherwise be the only place browser
             # sign-ins were captured.
-            def _light_backup(sd: Path = state_dir) -> bytes | None:
-                from sellerclaw_agent.cloud.state_backup import build_state_backup_archive
-
-                return build_state_backup_archive(sd)
-
             try:
-                archive = await loop.run_in_executor(supervisor_executor, _light_backup)
-                if archive is None:
-                    # Nothing to send is not a failure: count the cycle as done so the
-                    # state-dir scan does not rerun on every ping until sign-ins appear.
-                    last_backup_at = time.monotonic()
-                else:
-                    ok = await client.upload_state_backup(archive)
-                    if ok:
-                        last_backup_at = time.monotonic()
+                await back_up_browser_sign_ins(client)
+                # Nothing to send, or not now, is not a failure: count the cycle as done so the
+                # state-dir scan does not rerun on every ping until sign-ins appear.
+                last_backup_at = time.monotonic()
             except Exception as exc:  # noqa: BLE001
                 _log.warning("edge_state_backup_periodic_failed", error=str(exc)[:500])
 

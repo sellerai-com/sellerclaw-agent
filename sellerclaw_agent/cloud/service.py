@@ -6,7 +6,7 @@ from uuid import UUID
 
 import structlog
 
-from sellerclaw_agent.cloud.auth_client import DeviceCodeResult
+from sellerclaw_agent.cloud.auth_client import AgentAuthResult, DeviceCodeResult
 from sellerclaw_agent.cloud.connection_client import SellerClawConnectionClient
 from sellerclaw_agent.cloud.connection_state import EdgeSessionStorage
 from sellerclaw_agent.cloud.credentials import CredentialsStorage
@@ -33,9 +33,12 @@ class CloudAuthService:
     credentials_storage: CredentialsStorage
     session_storage: EdgeSessionStorage
 
-    async def connect(self, *, email: str, password: str) -> AuthStatus:
-        """Authenticate against SellerClaw and persist the agent token."""
-        result = await self.auth_client.login(email=email, password=password)
+    async def log_in(self, *, email: str, password: str) -> AgentAuthResult:
+        """Authenticate against SellerClaw; :meth:`accept_sign_in` keeps the result."""
+        return await self.auth_client.login(email=email, password=password)
+
+    def accept_sign_in(self, result: AgentAuthResult) -> AuthStatus:
+        """Keep a finished sign-in, whoever finished it; the ping loop connects with it next."""
         connected_at = (
             datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         )
@@ -58,8 +61,8 @@ class CloudAuthService:
         """Request a device code from SellerClaw (browser verification)."""
         return await self.auth_client.request_device_code()
 
-    async def poll_device_flow(self, *, device_code: str) -> AuthStatus | None:
-        """Poll SellerClaw; persist credentials when approved. None while pending."""
+    async def poll_device_flow(self, *, device_code: str) -> AgentAuthResult | None:
+        """Poll SellerClaw; the sign-in when approved, None while pending."""
         out = await self.auth_client.poll_device_token(device_code=device_code)
         if out.pending or out.error == "authorization_pending":
             return None
@@ -71,24 +74,7 @@ class CloudAuthService:
             raise CloudConnectionError(f"Device authorization failed: {out.error}")
         if out.auth is None:
             raise CloudConnectionError("Device authorization failed: empty result")
-        result = out.auth
-        connected_at = (
-            datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        )
-        self.credentials_storage.save(
-            user_id=result.user_id,
-            user_email=result.user_email,
-            user_name=result.user_name,
-            agent_token=result.agent_token,
-            connected_at=connected_at,
-        )
-        return AuthStatus(
-            connected=True,
-            user_id=result.user_id,
-            user_email=result.user_email,
-            user_name=result.user_name,
-            connected_at=connected_at,
-        )
+        return out.auth
 
     def get_status(self) -> AuthStatus:
         stored = self.credentials_storage.load()
@@ -111,9 +97,12 @@ class CloudAuthService:
                 await client.disconnect(agent_instance_id=session.agent_instance_id)
             except (CloudAuthError, CloudConnectionError) as exc:
                 _log.warning("cloud_disconnect_revoke_failed", error=str(exc))
+        self.forget_sign_in()
+
+    def forget_sign_in(self) -> None:
         self.credentials_storage.clear()
         self.session_storage.clear()
-        # User-initiated sign-out: drop the CLI config too (auth-fail paths in
+        # Somebody asked for it: drop the CLI config too (auth-fail paths in
         # listeners/ping_loop don't, since env-based AGENT_API_KEY may still be valid).
         from sellerclaw_agent.cloud.cli_config import remove_cli_config
 

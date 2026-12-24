@@ -93,6 +93,7 @@ async def _run_unified_consume(
             openclaw_gate=make_openclaw_gate(supervisor),  # type: ignore[arg-type]
             dedup=cl._MessageIdDedup(),
             stop=asyncio.Event(),
+            still_current=lambda: True,
             cron_commands=cron_commands,  # type: ignore[arg-type]
             session_questions=session_questions,  # type: ignore[arg-type]
         )
@@ -202,6 +203,7 @@ async def test_unified_consume_403_forbidden_raises(monkeypatch: pytest.MonkeyPa
                 openclaw_gate=make_openclaw_gate(_FakeSupervisor(status="running")),  # type: ignore[arg-type]
                 dedup=cl._MessageIdDedup(),
                 stop=asyncio.Event(),
+                still_current=lambda: True,
             )
 
 

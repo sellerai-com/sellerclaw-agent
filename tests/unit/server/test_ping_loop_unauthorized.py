@@ -67,7 +67,8 @@ async def test_ping_loop_generic_401_clears_session_and_credentials(
         MagicMock(return_value=mock_client),
     )
     fake_mgr = MagicMock()
-    fake_mgr.probe_openclaw_status = MagicMock(return_value=("stopped", None))
+    fake_mgr.probe_openclaw_status = MagicMock(return_value=("running", None))
+    fake_mgr.stop = MagicMock(return_value=("completed", None))
     monkeypatch.setattr(
         "sellerclaw_agent.server.ping_loop.create_supervisor_manager",
         MagicMock(return_value=fake_mgr),

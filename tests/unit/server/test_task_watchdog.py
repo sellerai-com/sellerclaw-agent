@@ -49,3 +49,39 @@ async def test_watchdog_stops_after_max_restarts() -> None:
     assert holder["restart_count"] == MAX_TASK_RESTARTS + 1
     snap = registry.snapshot_tasks()
     assert snap["ping_loop"]["alive"] is False
+
+
+#: Every loop the server keeps running (``sellerclaw_agent/server/app.py``).
+_BACKGROUND_TASKS = [
+    "ping_loop",
+    "command_executor",
+    "chat_sse",
+    "hooks_sse",
+    "unified_sse",
+    "whatsapp_status",
+    "ai_subscription_status",
+    "whatsapp_session_backup",
+]
+
+
+@pytest.mark.parametrize("name", _BACKGROUND_TASKS)
+async def test_every_background_task_comes_back_after_a_crash(name: str) -> None:
+    stop = asyncio.Event()
+    registry = EdgeRuntimeRegistry()
+    calls = {"n": 0}
+    back = asyncio.Event()
+
+    async def flaky() -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        back.set()
+        await stop.wait()
+
+    holder = start_watched_background(flaky, name=name, stop=stop, registry=registry)
+
+    await asyncio.wait_for(back.wait(), timeout=1.0)
+    state = registry.snapshot_tasks()[name]
+    assert (state["alive"], state["restart_count"]) == (True, 1)
+    stop.set()
+    await asyncio.wait_for(holder["task"], timeout=1.0)
