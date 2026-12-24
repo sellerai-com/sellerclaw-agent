@@ -6,6 +6,7 @@
 param([Parameter(Mandatory)] [string] $Setup, [switch] $Signed)
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'
+$env:SELLERCLAW_DESKTOP_VERBOSE = '1'
 $folder = "$env:LOCALAPPDATA\SellerClaw"
 $data = "$env:LOCALAPPDATA\ai.sellerclaw.desktop"
 
@@ -44,11 +45,22 @@ if ($LASTEXITCODE -ne 0) { throw 'the engine did not come up' }
 Copy-Item "$PSScriptRoot\..\..\engine\wsl\VERSION" "$data\engine-version"
 wsl.exe -d SellerClaw -u root --exec /bin/true
 
-Uninstall @('/S')
-if (@(wsl.exe --list --quiet) -notcontains 'SellerClaw') { throw 'the agent went with the program' }
-if (@(wsl.exe --list --running --quiet) -contains 'SellerClaw') {
-    Get-Content "$data\program*.log" -ErrorAction Continue
-    throw 'the agent still runs'
+# Who starts WSL, and when.
+$started = "SELECT * FROM __InstanceCreationEvent WITHIN 0.1 WHERE TargetInstance ISA 'Win32_Process' AND TargetInstance.Name LIKE 'wsl%'"
+Register-CimIndicationEvent -Query $started -SourceIdentifier wsl
+
+foreach ($round in 1..5) {
+    if ($round -gt 1) { Install }
+    Uninstall @('/S')
+    if (@(wsl.exe --list --quiet) -notcontains 'SellerClaw') { throw 'the agent went with the program' }
+    if (@(wsl.exe --list --running --quiet) -contains 'SellerClaw') {
+        "round $round, $([DateTime]::UtcNow.ToString('o'))"
+        wsl.exe -d SellerClaw -u root --exec /bin/ps -o pid,ppid,etime,args
+        Get-Event -SourceIdentifier wsl -ErrorAction SilentlyContinue | ForEach-Object { $_.SourceEventArgs.NewEvent.TargetInstance } |
+            ForEach-Object { "$($_.CreationDate.ToUniversalTime().ToString('o')) $($_.ParentProcessId) > $($_.ProcessId) $($_.CommandLine)" }
+        Get-Content "$data\program*.log" -ErrorAction Continue
+        throw 'the agent still runs'
+    }
 }
 
 Install

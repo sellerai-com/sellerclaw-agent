@@ -199,6 +199,7 @@ impl Host for RealHost {
         let output = tokio::time::timeout(cmd.timeout, work).await.map_err(|_| {
             io::Error::new(io::ErrorKind::TimedOut, format!("{} took too long", cmd.line()))
         })??;
+        tracing::debug!(command = %cmd.line(), code = output.status.code(), "done");
         Ok(Output { code: output.status.code(), stdout: output.stdout, stderr: output.stderr })
     }
 
@@ -226,6 +227,7 @@ impl Host for RealHost {
     }
 
     async fn pipe(&self, cmd: Cmd) -> io::Result<Stream> {
+        tracing::debug!(command = %cmd.line(), "pipe");
         let mut child = cmd
             .build()
             .stdin(Stdio::piped())

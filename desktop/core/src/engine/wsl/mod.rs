@@ -439,9 +439,12 @@ impl Wire {
     }
 
     async fn running(&self) -> io::Result<bool> {
-        // When nothing runs at all, it says so in the owner's language and calls it an error.
         let output = self.wsl(["--list", "--running", "--quiet"]).timeout(ANSWER).run().await?;
-        Ok(look::words(&output.stdout).lines().any(|name| name.trim().eq_ignore_ascii_case(&self.distro)))
+        let words = look::words(&output.stdout);
+        if !output.ok() {
+            return Err(io::Error::other(words));
+        }
+        Ok(words.lines().any(|name| name.trim().eq_ignore_ascii_case(&self.distro)))
     }
 
     /// The clock inside falls behind while the computer sleeps, and WSL catches up slowly. The cloud

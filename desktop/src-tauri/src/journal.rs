@@ -10,6 +10,8 @@ use tracing_subscriber::filter::LevelFilter;
 const FILE: &str = "program.log";
 const OLDER: &str = "program.old.log";
 const LIMIT: u64 = 1_000_000;
+/// Set to anything, it makes the program write down every command it runs.
+const VERBOSE: &str = "SELLERCLAW_DESKTOP_VERBOSE";
 
 /// Sends the log and every panic to the file. Without a writable folder the program works all the same.
 pub fn open(home: &Path) {
@@ -20,8 +22,9 @@ pub fn open(home: &Path) {
             return;
         }
     };
+    let verbose = std::env::var_os(VERBOSE).is_some();
     tracing_subscriber::fmt()
-        .with_max_level(LevelFilter::INFO)
+        .with_max_level(if verbose { LevelFilter::DEBUG } else { LevelFilter::INFO })
         .with_ansi(false)
         .with_writer(Mutex::new(file))
         .init();

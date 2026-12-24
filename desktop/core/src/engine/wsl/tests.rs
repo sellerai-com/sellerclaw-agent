@@ -264,7 +264,7 @@ impl Host for Pc {
             ["--list", "--running", "--quiet"] => {
                 let left = self.survives.load(SeqCst);
                 self.survives.store(left.saturating_sub(1), SeqCst);
-                if left > 0 { answer(0, "Ubuntu\r\nSellerClaw\r\n") } else { answer(-1, "Nothing runs.\r\n") }
+                if left > 0 { answer(0, "Ubuntu\r\nSellerClaw\r\n") } else { answer(0, "") }
             }
             ["--manage", _, "--compact"] if self.compacts_on.load(SeqCst) => std::future::pending().await,
             ["--terminate", _] | ["--manage", _, "--compact"] => answer(0, ""),
