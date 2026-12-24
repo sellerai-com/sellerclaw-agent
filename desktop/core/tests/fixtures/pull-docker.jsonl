@@ -1,0 +1,110 @@
+{"status":"Pulling from library/nginx","id":"1.27-alpine"}
+{"status":"Already exists","progressDetail":{},"id":"f18232174bc9"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"b464cfdf2a63"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"d7e507024086"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"81bd8ed7ec67"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"197eb75867ef"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"34a64644b756"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Waiting","progressDetail":{},"id":"197eb75867ef"}
+{"status":"Waiting","progressDetail":{},"id":"34a64644b756"}
+{"status":"Waiting","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Waiting","progressDetail":{},"id":"81bd8ed7ec67"}
+{"status":"Downloading","progressDetail":{"current":841,"total":955},"progress":"[============================================\u003e      ]     841B/955B","id":"d7e507024086"}
+{"status":"Download complete","progressDetail":{},"id":"d7e507024086"}
+{"status":"Downloading","progressDetail":{"current":629,"total":629},"progress":"[==================================================\u003e]     629B/629B","id":"b464cfdf2a63"}
+{"status":"Verifying Checksum","progressDetail":{},"id":"b464cfdf2a63"}
+{"status":"Download complete","progressDetail":{},"id":"b464cfdf2a63"}
+{"status":"Downloading","progressDetail":{"current":1032,"total":1209},"progress":"[==========================================\u003e        ]  1.032kB/1.209kB","id":"197eb75867ef"}
+{"status":"Downloading","progressDetail":{"current":1209,"total":1209},"progress":"[==================================================\u003e]  1.209kB/1.209kB","id":"197eb75867ef"}
+{"status":"Verifying Checksum","progressDetail":{},"id":"197eb75867ef"}
+{"status":"Download complete","progressDetail":{},"id":"197eb75867ef"}
+{"status":"Downloading","progressDetail":{"current":402,"total":402},"progress":"[==================================================\u003e]     402B/402B","id":"81bd8ed7ec67"}
+{"status":"Verifying Checksum","progressDetail":{},"id":"81bd8ed7ec67"}
+{"status":"Download complete","progressDetail":{},"id":"81bd8ed7ec67"}
+{"status":"Downloading","progressDetail":{"current":1032,"total":1397},"progress":"[====================================\u003e              ]  1.032kB/1.397kB","id":"34a64644b756"}
+{"status":"Downloading","progressDetail":{"current":1397,"total":1397},"progress":"[==================================================\u003e]  1.397kB/1.397kB","id":"34a64644b756"}
+{"status":"Download complete","progressDetail":{},"id":"34a64644b756"}
+{"status":"Retrying in 5 seconds","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Retrying in 4 seconds","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Retrying in 3 seconds","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Retrying in 2 seconds","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Retrying in 5 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 1 second","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Retrying in 4 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 3 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 2 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":18005,"total":1791436},"progress":"[\u003e                                                  ]     18kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Downloading","progressDetail":{"current":111993,"total":1791436},"progress":"[===\u003e                                               ]    112kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Downloading","progressDetail":{"current":298893,"total":1791436},"progress":"[========\u003e                                          ]  298.9kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Downloading","progressDetail":{"current":467477,"total":1791436},"progress":"[=============\u003e                                     ]  467.5kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Retrying in 1 second","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":504989,"total":1791436},"progress":"[==============\u003e                                    ]    505kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Downloading","progressDetail":{"current":785669,"total":1791436},"progress":"[=====================\u003e                             ]  785.7kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Downloading","progressDetail":{"current":860693,"total":1791436},"progress":"[========================\u003e                          ]  860.7kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Verifying Checksum","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Download complete","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Extracting","progressDetail":{"current":32768,"total":1791436},"progress":"[\u003e                                                  ]  32.77kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Extracting","progressDetail":{"current":229376,"total":1791436},"progress":"[======\u003e                                            ]  229.4kB/1.791MB","id":"61ca4f733c80"}
+{"status":"Extracting","progressDetail":{"current":1791436,"total":1791436},"progress":"[==================================================\u003e]  1.791MB/1.791MB","id":"61ca4f733c80"}
+{"status":"Extracting","progressDetail":{"current":1791436,"total":1791436},"progress":"[==================================================\u003e]  1.791MB/1.791MB","id":"61ca4f733c80"}
+{"status":"Pull complete","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Extracting","progressDetail":{"current":629,"total":629},"progress":"[==================================================\u003e]     629B/629B","id":"b464cfdf2a63"}
+{"status":"Extracting","progressDetail":{"current":629,"total":629},"progress":"[==================================================\u003e]     629B/629B","id":"b464cfdf2a63"}
+{"status":"Pull complete","progressDetail":{},"id":"b464cfdf2a63"}
+{"status":"Extracting","progressDetail":{"current":955,"total":955},"progress":"[==================================================\u003e]     955B/955B","id":"d7e507024086"}
+{"status":"Extracting","progressDetail":{"current":955,"total":955},"progress":"[==================================================\u003e]     955B/955B","id":"d7e507024086"}
+{"status":"Pull complete","progressDetail":{},"id":"d7e507024086"}
+{"status":"Extracting","progressDetail":{"current":402,"total":402},"progress":"[==================================================\u003e]     402B/402B","id":"81bd8ed7ec67"}
+{"status":"Extracting","progressDetail":{"current":402,"total":402},"progress":"[==================================================\u003e]     402B/402B","id":"81bd8ed7ec67"}
+{"status":"Pull complete","progressDetail":{},"id":"81bd8ed7ec67"}
+{"status":"Extracting","progressDetail":{"current":1209,"total":1209},"progress":"[==================================================\u003e]  1.209kB/1.209kB","id":"197eb75867ef"}
+{"status":"Extracting","progressDetail":{"current":1209,"total":1209},"progress":"[==================================================\u003e]  1.209kB/1.209kB","id":"197eb75867ef"}
+{"status":"Pull complete","progressDetail":{},"id":"197eb75867ef"}
+{"status":"Extracting","progressDetail":{"current":1397,"total":1397},"progress":"[==================================================\u003e]  1.397kB/1.397kB","id":"34a64644b756"}
+{"status":"Extracting","progressDetail":{"current":1397,"total":1397},"progress":"[==================================================\u003e]  1.397kB/1.397kB","id":"34a64644b756"}
+{"status":"Pull complete","progressDetail":{},"id":"34a64644b756"}
+{"status":"Retrying in 10 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 9 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 8 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 7 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 6 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 5 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 4 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 3 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 2 seconds","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Retrying in 1 second","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":156333,"total":15522356},"progress":"[\u003e                                                  ]  156.3kB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":467555,"total":15522356},"progress":"[=\u003e                                                 ]  467.6kB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":934191,"total":15522356},"progress":"[===\u003e                                               ]  934.2kB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":1419961,"total":15522356},"progress":"[====\u003e                                              ]   1.42MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":2083128,"total":15522356},"progress":"[======\u003e                                            ]  2.083MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":2907756,"total":15522356},"progress":"[=========\u003e                                         ]  2.908MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":3570905,"total":15522356},"progress":"[===========\u003e                                       ]  3.571MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":4227072,"total":15522356},"progress":"[=============\u003e                                     ]  4.227MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":5041566,"total":15522356},"progress":"[================\u003e                                  ]  5.042MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":5704709,"total":15522356},"progress":"[==================\u003e                                ]  5.705MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":6356992,"total":15522356},"progress":"[====================\u003e                              ]  6.357MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":7182352,"total":15522356},"progress":"[=======================\u003e                           ]  7.182MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":7677767,"total":15522356},"progress":"[========================\u003e                          ]  7.678MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":8503296,"total":15522356},"progress":"[===========================\u003e                       ]  8.503MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":9330283,"total":15522356},"progress":"[==============================\u003e                    ]   9.33MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":10165065,"total":15522356},"progress":"[================================\u003e                  ]  10.17MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":10820431,"total":15522356},"progress":"[==================================\u003e                ]  10.82MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":11479687,"total":15522356},"progress":"[====================================\u003e              ]  11.48MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":12142843,"total":15522356},"progress":"[=======================================\u003e           ]  12.14MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":12795904,"total":15522356},"progress":"[=========================================\u003e         ]   12.8MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":13459051,"total":15522356},"progress":"[===========================================\u003e       ]  13.46MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":14118311,"total":15522356},"progress":"[=============================================\u003e     ]  14.12MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":14778368,"total":15522356},"progress":"[===============================================\u003e   ]  14.78MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Verifying Checksum","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Download complete","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Extracting","progressDetail":{"current":163840,"total":15522356},"progress":"[\u003e                                                  ]  163.8kB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Extracting","progressDetail":{"current":327680,"total":15522356},"progress":"[=\u003e                                                 ]  327.7kB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Extracting","progressDetail":{"current":6553600,"total":15522356},"progress":"[=====================\u003e                             ]  6.554MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Extracting","progressDetail":{"current":12124160,"total":15522356},"progress":"[=======================================\u003e           ]  12.12MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Extracting","progressDetail":{"current":15522356,"total":15522356},"progress":"[==================================================\u003e]  15.52MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Pull complete","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Digest: sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"}
+{"status":"Status: Downloaded newer image for mirror.gcr.io/library/nginx:1.27-alpine"}

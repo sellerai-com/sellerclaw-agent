@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=SellerClaw
+Comment={{comment}}
+Comment[de]=Führt deinen SellerClaw-Agenten auf diesem Computer aus
+Comment[es]=Ejecuta tu agente de SellerClaw en este ordenador
+Comment[fr]=Fait tourner votre agent SellerClaw sur cet ordinateur
+Comment[pt]=Executa seu agente do SellerClaw neste computador
+Comment[ru]=Запускает вашего агента SellerClaw на этом компьютере
+Comment[zh]=在这台电脑上运行你的 SellerClaw 智能体
+Exec={{exec}}
+Icon={{icon}}
+Categories={{categories}}
+StartupWMClass={{exec}}
+Terminal=false

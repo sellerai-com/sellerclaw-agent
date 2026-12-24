@@ -42,6 +42,8 @@ markers = [
 
 [tool.pyright]
 extraPaths = ["runtime/commands"]
+# Pyright's own defaults, and the desktop program: its scripts run with the system's Python.
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", "desktop"]
 
 [project.scripts]
 sellerclaw-agent = "sellerclaw_agent.cli:main"
@@ -56,6 +58,10 @@ source = "vcs"
 # from a GitHub "Download ZIP" tarball, which omits .git). Without this,
 # hatch-vcs aborts the build with "setuptools-scm was unable to detect version".
 fallback-version = "0.0.0+unknown"
+
+# Only vX.Y.Z tags are versions of the agent; desktop-vX.Y.Z are the desktop program's (desktop/).
+[tool.hatch.version.raw-options.scm.git]
+describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
 
 [tool.hatch.build.hooks.vcs]
 version-file = "sellerclaw_agent/_version.py"

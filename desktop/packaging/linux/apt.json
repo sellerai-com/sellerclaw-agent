@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/etc/apt/sources.list.d/sellerclaw.sources": "../packaging/linux/sellerclaw.sources",
+          "/usr/share/keyrings/sellerclaw.asc": "../packaging/linux/sellerclaw.asc"
+        }
+      }
+    }
+  }
+}

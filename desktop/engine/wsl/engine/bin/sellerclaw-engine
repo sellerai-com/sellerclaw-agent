@@ -1,0 +1,80 @@
+#!/bin/sh
+# Runs Docker, and keeps this WSL distribution alive, for as long as the program on Windows holds the
+# standard input open. Says READY once Docker answers. A line, or the end of the input, means stop.
+
+engine=/opt/sellerclaw-engine/current
+export PATH=$engine/bin:/usr/sbin:/usr/bin:/sbin:/bin
+log=/var/log/sellerclaw-engine.log
+# Not the usual place: Docker Desktop puts a socket of its own there in the distribution that WSL takes
+# by default, and on a computer without another one that is ours.
+export DOCKER_HOST=unix:///run/sellerclaw/docker.sock
+bridge=sellerclaw0
+range=10.213.0.0/24
+
+# The last one may still be stopping its containers.
+exec 9>/run/sellerclaw-engine.lock
+flock 9
+
+rule() {
+    ipt=$1 table=$2 chain=$3
+    shift 3
+    "$ipt" -t "$table" -C "$chain" "$@" 2>/dev/null || "$ipt" -t "$table" -I "$chain" "$@"
+}
+
+forward() {
+    rule "$1" filter FORWARD -i $bridge -j ACCEPT
+    rule "$1" filter FORWARD -o $bridge -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+}
+
+# All distributions of this Windows share one network. A Docker in another one takes `docker0` and
+# rewrites the chains named DOCKER, so ours has a bridge of its own and touches no chain
+# ("iptables": false): a proxy publishes the ports, and these rules let the containers out.
+network() {
+    [ -e /sys/class/net/$bridge ] || ip link add $bridge type bridge
+    ip addr show dev $bridge | grep -q "${range%0/24}1/24" || ip addr add "${range%0/24}1/24" dev $bridge
+    ip link set $bridge up
+    ipt=iptables-legacy
+    $ipt -t nat -S >/dev/null 2>&1 || ipt=iptables-nft
+    rule $ipt nat POSTROUTING -s $range ! -o $bridge -j MASQUERADE
+    forward $ipt
+    # Another Docker closes this chain in its own set of tables, and both sets have to agree.
+    if iptables-nft -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP'; then
+        forward iptables-nft
+    fi
+}
+
+if [ "$(stat -c %s $log 2>/dev/null || echo 0)" -gt 5000000 ]; then
+    mv $log $log.1
+fi
+exec 2>>$log
+mkdir -p /run/sellerclaw
+network
+dockerd --config-file $engine/daemon.json </dev/null >&2 9>&- &
+docker=$!
+
+listener=
+stop() {
+    trap '' TERM HUP INT
+    kill $listener 2>/dev/null
+    kill -TERM $docker 2>/dev/null
+    wait $docker
+    sync -f /
+    exit 0
+}
+trap stop TERM HUP INT
+
+exec 3<&0
+{ read -r _ <&3; kill -TERM $$; } >/dev/null 9>&- &
+listener=$!
+
+until docker version >/dev/null 2>&1; do
+    if ! kill -0 $docker 2>/dev/null; then
+        kill $listener
+        exit 70
+    fi
+    sleep 0.2
+done
+echo READY
+wait $docker
+kill $listener
+exit 71

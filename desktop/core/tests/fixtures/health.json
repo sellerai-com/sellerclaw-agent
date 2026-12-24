@@ -1,0 +1,49 @@
+{
+  "status": "degraded",
+  "edge_ping_enabled": true,
+  "tasks": {
+    "ping_loop": {
+      "alive": true,
+      "last_success_at": null,
+      "consecutive_errors": 5,
+      "last_error": "All connection attempts failed",
+      "last_error_code": null,
+      "restart_count": 0,
+      "current_command_id": null,
+      "connected": null
+    },
+    "command_executor": {
+      "alive": true,
+      "last_success_at": null,
+      "consecutive_errors": 0,
+      "last_error": null,
+      "last_error_code": null,
+      "restart_count": 0,
+      "current_command_id": null,
+      "connected": null
+    },
+    "chat_sse": {
+      "alive": true,
+      "last_success_at": null,
+      "consecutive_errors": 0,
+      "last_error": null,
+      "last_error_code": null,
+      "restart_count": 0,
+      "current_command_id": null,
+      "connected": false
+    },
+    "hooks_sse": {
+      "alive": true,
+      "last_success_at": null,
+      "consecutive_errors": 0,
+      "last_error": null,
+      "last_error_code": null,
+      "restart_count": 0,
+      "current_command_id": null,
+      "connected": false
+    }
+  },
+  "openclaw": { "status": "stopped", "container_id": null, "uptime_seconds": null, "error": null },
+  "session": { "connected": false, "signed_in": true, "agent_instance_id": null },
+  "last_command": null
+}

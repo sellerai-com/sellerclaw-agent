@@ -1,0 +1,326 @@
+name: Desktop program — release
+
+# desktop-vX.Y.Z goes to everybody, desktop-vX.Y.Z-beta.N to the testers: desktop/RELEASING.md.
+on:
+  push:
+    tags: ["desktop-v*"]
+
+# One release at a time, and none is broken off half-way: the rolling releases are shared.
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# Also stops at a failure on the left side of a pipe, which GitHub's own default does not.
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI: "@tauri-apps/cli@2.13.1"
+  TAURI_LINUX_AYATANA_APPINDICATOR: "true"
+
+jobs:
+  plan:
+    name: What can be published
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      deb_version: ${{ steps.version.outputs.deb_version }}
+      mac: ${{ steps.plan.outputs.mac }}
+      windows: ${{ steps.plan.outputs.windows }}
+      apt: ${{ steps.plan.outputs.apt }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        run: python3 desktop/packaging/version.py "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+      - id: plan
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: python3 desktop/packaging/plan.py | tee -a "$GITHUB_OUTPUT"
+
+  # ---- the engines that the program brings along ----
+
+  wsl-engine:
+    name: Windows engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: desktop/engine/wsl/build.sh engine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl-engine
+          path: engine
+          retention-days: 90
+
+  mac-disk:
+    name: Mac engine's disk (${{ matrix.arch }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v5
+      # The program downloads it by itself, so it is out before any program that names it.
+      - name: Publish the disk if its version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: desktop/packaging/macos/disk.sh pin publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-pin-${{ matrix.arch }}
+          path: pin/*.json
+          retention-days: 90
+
+  # ---- the three systems ----
+
+  linux:
+    name: Linux
+    needs: plan
+    # The oldest Ubuntu with the web view we need; `ubuntu-latest` would ask for newer libraries.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      DEB_VERSION: ${{ needs.plan.outputs.deb_version }}
+      APT: ${{ needs.plan.outputs.apt }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: package
+      - name: Build
+        working-directory: desktop/src-tauri
+        run: |
+          python3 ../packaging/version.py "$GITHUB_REF_NAME"
+          args=() source=without-source
+          if [ "$APT" = true ]; then args=(--config ../packaging/linux/apt.json) source=with-source; fi
+          npx --yes "$TAURI_CLI" build --bundles deb "${args[@]}" -- --locked
+          mkdir -p "$RUNNER_TEMP/out"
+          ../packaging/linux/finish-deb.sh ../target/release/bundle/deb/*.deb \
+            "$RUNNER_TEMP/out/sellerclaw-desktop_${VERSION}_amd64.deb" "$DEB_VERSION" "$source"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+
+  mac:
+    name: macOS
+    needs: [plan, mac-disk]
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      SIGNED: ${{ needs.plan.outputs.mac }}
+      BETA: ${{ needs.plan.outputs.prerelease }}
+      # `-` signs for nobody: enough for a test, never published.
+      APPLE_SIGNING_IDENTITY: ${{ needs.plan.outputs.mac == 'true' && secrets.APPLE_SIGNING_IDENTITY || '-' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: package
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-pin-aarch64
+          path: desktop/engine/lima
+      # By name one by one: a pattern that finds nothing is no error, and the pins in the tree are not these.
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-pin-x86_64
+          path: desktop/engine/lima
+      - name: Certificate and Apple's key
+        if: env.SIGNED == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          desktop/packaging/macos/keychain.sh
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" >"$RUNNER_TEMP/apple.p8")
+          {
+            echo "APPLE_API_KEY=$APPLE_API_KEY"
+            echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/apple.p8"
+          } >>"$GITHUB_ENV"
+      - name: Lima
+        run: |
+          desktop/engine/lima/build-lima.sh
+          desktop/engine/lima/sign-lima.sh
+      - name: Build
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          python3 ../packaging/version.py "$GITHUB_REF_NAME"
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          args=(--target universal-apple-darwin --bundles "app,dmg")
+          if [ "$SIGNED" != true ]; then args+=(--config ../packaging/no-updates.json); fi
+          if [ "$BETA" = true ]; then args+=(--config ../packaging/beta.json); fi
+          npx --yes "$TAURI_CLI" build "${args[@]}" -- --locked
+          bundle=../target/universal-apple-darwin/release/bundle
+          if [ "$SIGNED" = true ]; then
+            ../packaging/macos/finish.sh "$bundle/macos/SellerClaw.app" "$bundle"/dmg/*.dmg
+          fi
+          ../packaging/test/dmg.sh "$bundle"/dmg/*.dmg
+          mkdir -p "$RUNNER_TEMP/out"
+          mv "$bundle"/dmg/*.dmg "$RUNNER_TEMP/out/"
+          if [ "$SIGNED" = true ]; then mv "$bundle"/macos/*.app.tar.gz* "$RUNNER_TEMP/out/"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.mac == 'true' && 'signed-mac' || 'unsigned-mac' }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    needs: [plan, wsl-engine]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      SIGNED: ${{ needs.plan.outputs.windows }}
+      BETA: ${{ needs.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: package
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wsl-engine
+          path: desktop/src-tauri/resources/engine
+      - name: What signs
+        if: env.SIGNED == 'true'
+        shell: pwsh
+        run: |
+          cargo install artifact-signing-cli --version 0.12.0 --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $kits = 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe'
+          $signtool = Get-ChildItem $kits | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+          "SIGNTOOL_PATH=$($signtool.FullName)" | Tee-Object -Append $env:GITHUB_ENV
+      - name: Build
+        working-directory: desktop/src-tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE }}
+        run: |
+          python ../packaging/version.py "$GITHUB_REF_NAME"
+          args=(--bundles nsis)
+          if [ "$SIGNED" = true ]; then
+            args+=(--config ../packaging/windows/sign.json)
+          else
+            args+=(--config ../packaging/no-updates.json)
+          fi
+          if [ "$BETA" = true ]; then args+=(--config ../packaging/beta.json); fi
+          npx --yes "$TAURI_CLI" build "${args[@]}" -- --locked
+          mkdir -p "$RUNNER_TEMP/out"
+          cp ../target/release/bundle/nsis/*-setup.exe* "$RUNNER_TEMP/out/"
+      - name: Install, look at the signatures, remove
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $setup = (Get-Item "$env:RUNNER_TEMP\out\*.exe").FullName
+          desktop/packaging/test/setup.ps1 $setup -Signed:($env:SIGNED -eq 'true')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.windows == 'true' && 'signed-windows' || 'unsigned-windows' }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+
+  # ---- out ----
+
+  publish-linux:
+    name: Publish Linux
+    needs: [plan, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: out
+      - name: The key of the apt repository
+        if: needs.plan.outputs.apt == 'true'
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils
+          gpg --batch --import <<<"$APT_GPG_PRIVATE_KEY"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: python3 desktop/packaging/publish.py --tag "$GITHUB_REF_NAME" --files out
+
+  # After Linux, because both write to the same releases. One system does not wait for the other to be
+  # repaired: what is built and signed goes out, and `latest.json` names only that.
+  publish-signed:
+    name: Publish macOS and Windows
+    needs: [plan, mac, windows, publish-linux]
+    if: >-
+      ${{ !cancelled() && needs.publish-linux.result == 'success' && (
+        (needs.plan.outputs.mac == 'true' && needs.mac.result == 'success') ||
+        (needs.plan.outputs.windows == 'true' && needs.windows.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: signed-*
+          merge-multiple: true
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 desktop/packaging/publish.py --tag "$GITHUB_REF_NAME" --files out

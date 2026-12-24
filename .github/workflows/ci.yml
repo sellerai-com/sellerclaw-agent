@@ -1,9 +1,13 @@
 name: CI — lint, type-check & tests
 
+# A change of the desktop program alone is checked by desktop.yml. No check of this file is required
+# for a merge: a required one that never starts would block it.
 on:
   push:
     branches: [main, dev]
+    paths-ignore: ["desktop/**", ".github/workflows/desktop*.yml"]
   pull_request:
+    paths-ignore: ["desktop/**", ".github/workflows/desktop*.yml"]
 
 concurrency:
   group: ci-${{ github.ref }}

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Makes the version this file belongs to the one that runs. Docker is stopped; its data stays.
+set -e
+engine=/opt/sellerclaw-engine
+new=$(basename "$(dirname "$0")")
+ln -sfn "$new" $engine/.current
+mv -T $engine/.current $engine/current
+sync -f /
+for old in $engine/*; do
+    case ${old##*/} in "$new" | current) ;; *) rm -rf "$old" ;; esac
+done

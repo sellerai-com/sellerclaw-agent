@@ -1,0 +1,31 @@
+#!/bin/sh
+# Plays wsl.exe on a Linux computer with Docker, for the test `the_real_engine` in core: a distribution
+# is a privileged container that sleeps, as WSL's own init does. Knows only the words the program uses.
+set -u
+# Where WSL puts all that it starts, so that Docker may divide the root of the control groups.
+group=/sys/fs/cgroup/non-systemd
+case $1 in
+--version) printf 'WSL version: 3.0.5.0\nKernel version: 6.18.1-1\n' ;;
+--import)
+    mkdir -p "$3"
+    docker import "$4" "$2" >/dev/null || exit 255
+    # The root of a container is an overlay, and Docker does not work on top of another one.
+    docker create --privileged --name "$2" --label "folder=$3" --tmpfs /run -v "$2:/var/lib/docker" "$2" \
+        /bin/sh -c "mkdir -p $group; echo 1 > $group/cgroup.procs; exec sleep 1000000" >/dev/null || exit 255
+    truncate -s 1M "$3/ext4.vhdx"
+    ;;
+--terminate) docker kill "$2" >/dev/null ;;
+--unregister)
+    docker rm -f "$2" >/dev/null
+    docker volume rm "$2" >/dev/null
+    docker rmi "$2" >/dev/null
+    ;;
+-d)
+    name=$2
+    [ "$3 $4 $5 $6 $7" = "-u root --cd / --exec" ] || exit 255
+    shift 7
+    docker start "$name" >/dev/null || exit 255
+    exec docker exec -i "$name" /bin/sh -c "mkdir -p $group; echo \$\$ > $group/cgroup.procs; exec \"\$@\"" sh "$@"
+    ;;
+*) exit 255 ;;
+esac

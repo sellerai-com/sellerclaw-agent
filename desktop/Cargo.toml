@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["core", "src-tauri"]
+# The window needs the system's web view and takes minutes to build: `-p sellerclaw-desktop`.
+default-members = ["core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+repository = "https://github.com/sellerai-com/sellerclaw-agent"
+publish = false
+
+[workspace.dependencies]
+sellerclaw-desktop-core = { path = "core" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+dbg_macro = "deny"
+
+# The program is downloaded by people on slow lines: size before speed.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

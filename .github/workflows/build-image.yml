@@ -296,7 +296,8 @@ jobs:
             channel_note="Stable release — marked \"Latest\"."
             release_flags=(--prerelease=false --latest=true)
           fi
-          prev_tag="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          # --match: desktop-vX.Y.Z tags in this repository are the desktop program's.
+          prev_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${TAG}^" 2>/dev/null || true)"
           if [[ -n "$prev_tag" ]]; then
             changes="$(git log --pretty=format:'- %s (%h)' "${prev_tag}..${TAG}")"
             compare="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${prev_tag}...${TAG}"

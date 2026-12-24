@@ -1,0 +1,38 @@
+name: Ready to build the desktop program
+description: The system's libraries and what earlier runs have compiled.
+
+inputs:
+  cache:
+    description: Jobs that compile the same things share a name.
+    required: true
+  webview:
+    description: Whether the window is built too, not only the core.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        WINDOW: ${{ inputs.webview == 'true' && 'libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf' || '' }}
+      run: |
+        sudo apt-get update
+        # shellcheck disable=SC2086
+        sudo apt-get install -y --no-install-recommends libssl-dev pkg-config $WINDOW
+
+    - name: Compiled before
+      uses: actions/cache@v5
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+          desktop/target
+        key: desktop-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock') }}
+        restore-keys: desktop-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-
+
+    # Only the packages of this run: the scripts take every file they find there.
+    - name: Without earlier packages
+      shell: bash
+      run: rm -rf desktop/target/release/bundle desktop/target/universal-apple-darwin/release/bundle

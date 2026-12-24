@@ -1,0 +1,7 @@
+{
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/sellerai-com/sellerclaw-agent/releases/download/desktop-beta/latest.json"]
+    }
+  }
+}

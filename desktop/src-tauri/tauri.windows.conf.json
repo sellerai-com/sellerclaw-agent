@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "resources": { "resources/engine/": "engine/" },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "../packaging/windows/hooks.nsh",
+        "languages": ["English", "German", "Spanish", "French", "PortugueseBR", "Russian", "SimpChinese"]
+      }
+    }
+  }
+}

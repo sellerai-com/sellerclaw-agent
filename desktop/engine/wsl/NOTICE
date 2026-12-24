@@ -1,0 +1,9 @@
+The engine of SellerClaw for Windows.
+
+It consists of the unmodified programs below, each under its own licence; the texts are beside this file.
+Docker Engine, the Docker command line, containerd and runc: Apache-2.0, built by Docker, Inc.
+  https://download.docker.com/linux/static/stable/
+  https://github.com/moby/moby, https://github.com/docker/cli
+  https://github.com/containerd/containerd, https://github.com/opencontainers/runc
+Packages of Alpine Linux: https://pkgs.alpinelinux.org, sources and build scripts:
+  https://gitlab.alpinelinux.org/alpine/aports, https://distfiles.alpinelinux.org

@@ -1,0 +1,394 @@
+name: Desktop program — checks, proof on real engines, test packages
+
+on:
+  push:
+    branches: [dev]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Also stops at a failure on the left side of a pipe, which GitHub's own default does not.
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI: "@tauri-apps/cli@2.13.1"
+  # Tauri names the tray's library among the package's needs after the one it finds here.
+  TAURI_LINUX_AYATANA_APPINDICATOR: "true"
+
+jobs:
+  code:
+    name: Code (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: code
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Unit tests
+        run: cargo test --workspace --locked
+      - name: Tests of the window
+        working-directory: desktop/ui
+        run: npm test
+
+  scripts:
+    name: Window in a browser, packaging scripts, apt repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # hatch-vcs derives the agent's version from the tags.
+          fetch-depth: 0
+      - name: Every screen in every language, and what the window does
+        working-directory: desktop/ui
+        env:
+          PLAYWRIGHT: ${{ runner.temp }}/playwright/node_modules/playwright/index.mjs
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" playwright@1.58.2
+          node test/layout.js
+          node test/behaviour.js
+      - uses: astral-sh/setup-uv@v7
+      # The pretended cloud is tested with the agent's own client.
+      - name: Python
+        run: |
+          uv sync --extra server --locked
+          uv run --extra server ruff check desktop
+          uv run --extra server python -m pytest desktop/e2e desktop/packaging/test
+      - name: Shell
+        run: git ls-files -z 'desktop/*.sh' desktop/packaging/linux/prerm | xargs -0 shellcheck --severity=warning
+      - name: The apt repository against the real apt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils
+          sudo desktop/packaging/test/apt.sh
+
+  # ---- the engines that the program brings along ----
+
+  wsl-engine:
+    name: Windows engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: desktop/engine/wsl/build.sh engine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl-engine
+          path: engine
+          retention-days: 5
+
+  mac-disk:
+    name: Mac engine's disk (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v5
+      - name: The disk of this tree
+        run: desktop/engine/lima/build-image.sh disk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-disk-${{ matrix.arch }}
+          path: disk
+          retention-days: 5
+      - name: The disk that a program built now downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: desktop/packaging/macos/disk.sh pin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-pin-${{ matrix.arch }}
+          path: pin/*.json
+          retention-days: 5
+
+  # ---- a whole life with a real engine and the published agent ----
+
+  proof-linux:
+    name: Proof with podman (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # podman 4.9 and 5.7: they give a container its network in different ways.
+        os: [ubuntu-24.04, ubuntu-26.04]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: core
+          webview: "false"
+      - name: What the package asks for
+        run: |
+          sudo apt-get install -y podman uidmap passt slirp4netns catatonit dbus-user-session
+          podman version
+      - name: Build
+        working-directory: desktop
+        run: cargo build --locked -p sellerclaw-desktop-core --bins
+      - name: From the first start to the removal
+        run: >-
+          python3 desktop/e2e/run.py
+          --program desktop/target/debug/sellerclaw-desktop-check
+          --work "$RUNNER_TEMP/e2e"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: proof-${{ matrix.os }}
+          path: ${{ runner.temp }}/e2e/*.log
+          retention-days: 5
+
+  proof-windows:
+    name: Proof with WSL
+    needs: wsl-engine
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: core
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wsl-engine
+          path: desktop/src-tauri/resources/engine
+      - name: Room for the agent, and a way for it to the pretended cloud
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force C:\Android -ErrorAction SilentlyContinue
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          wsl.exe --version
+          New-NetFirewallRule -DisplayName e2e -Direction Inbound -Action Allow -Protocol TCP | Out-Null
+      - name: Build
+        id: build
+        working-directory: desktop
+        run: cargo build --locked -p sellerclaw-desktop-core --bins
+      - name: The engine alone
+        working-directory: desktop
+        env:
+          SCDESK_RESOURCES: ${{ github.workspace }}/desktop/src-tauri/resources
+        run: cargo test --locked -p sellerclaw-desktop-core --test wsl -- --ignored --nocapture
+      - name: From the first start to the removal
+        # Also after the engine alone failed: what fails here as well says more about it.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          python desktop/e2e/run.py
+          --program desktop/target/debug/sellerclaw-desktop-check.exe
+          --resources desktop/src-tauri/resources
+          --work "$RUNNER_TEMP/e2e"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: proof-windows
+          path: ${{ runner.temp }}/e2e/*.log
+          retention-days: 5
+
+  proof-mac:
+    name: Proof with Lima
+    needs: mac-disk
+    # Only Intel machines of GitHub can run a virtual machine, and GitHub does not promise it.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: core
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-disk-x86_64
+          path: disk
+      - name: Room for the agent
+        run: |
+          sudo rm -rf /Library/Developer/CoreSimulator ~/Library/Android/sdk
+          df -h /
+      - name: Lima
+        run: |
+          desktop/engine/lima/build-lima.sh
+          desktop/engine/lima/sign-lima.sh
+          # GitHub's Mac is a virtual machine itself, and a machine inside it stands only with one
+          # processor. Lima takes from this file what counts for every machine, and the program
+          # deletes it with its own ones.
+          cd desktop/src-tauri/resources/engine/lima/bin
+          mv limactl limactl.real
+          cat >limactl <<'EOF'
+          #!/bin/sh
+          mkdir -p "$LIMA_HOME/_config"
+          printf 'cpus: 1\nmemory: 4GiB\n' >"$LIMA_HOME/_config/override.yaml"
+          exec "$0.real" "$@"
+          EOF
+          chmod +x limactl
+      # The disk of this tree is not published yet: this computer gives it out.
+      - name: Build
+        id: build
+        run: |
+          name="$(cd disk && ls ./*.qcow2)"
+          python3 -m http.server --bind 127.0.0.1 --directory disk 18473 >/dev/null 2>&1 &
+          printf '{ "url": "http://127.0.0.1:18473/%s", "size": %s, "sha256": "%s" }\n' "${name#./}" \
+            "$(stat -f %z "disk/$name")" "$(shasum -a 256 "disk/$name" | cut -d' ' -f1)" \
+            | tee desktop/engine/lima/image-x86_64.json
+          cd desktop && cargo build --locked -p sellerclaw-desktop-core --bins
+      - name: The engine alone
+        working-directory: desktop
+        env:
+          SCDESK_RESOURCES: ${{ github.workspace }}/desktop/src-tauri/resources
+          SCDESK_HOME: /tmp/scd
+        run: |
+          SCDESK_ENGINE_IMAGE="$(ls "$GITHUB_WORKSPACE"/disk/*.qcow2)" \
+            cargo test --locked -p sellerclaw-desktop-core --test lima -- --ignored --nocapture
+      - name: From the first start to the removal
+        # Also after the engine alone failed: what fails here as well says more about it.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          for attempt in 1 2; do
+            python3 desktop/e2e/run.py \
+              --program desktop/target/debug/sellerclaw-desktop-check \
+              --resources desktop/src-tauri/resources \
+              --work "$RUNNER_TEMP/e2e$attempt" && exit 0
+            echo "::warning::attempt $attempt failed"
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: proof-mac
+          path: ${{ runner.temp }}/e2e*/*.log
+          retention-days: 5
+
+  # ---- packages to try by hand; nothing is signed, and they do not update themselves ----
+
+  package-linux:
+    name: SellerClaw.deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: package
+      - name: Build
+        working-directory: desktop/src-tauri
+        run: |
+          npx --yes "$TAURI_CLI" build --bundles deb -- --locked
+          version="$(dpkg-deb --field ../target/release/bundle/deb/*.deb Version)"
+          ../packaging/linux/finish-deb.sh ../target/release/bundle/deb/*.deb "$RUNNER_TEMP/SellerClaw.deb" \
+            "$version" without-source
+      - name: Install and remove
+        run: |
+          sudo apt-get install -y "$RUNNER_TEMP/SellerClaw.deb"
+          command -v sellerclaw-desktop
+          ldd "$(command -v sellerclaw-desktop)" | (! grep 'not found')
+          sudo apt-get remove -y sellerclaw-desktop
+          (! command -v sellerclaw-desktop)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SellerClaw.deb
+          path: ${{ runner.temp }}/SellerClaw.deb
+          retention-days: 5
+
+  package-windows:
+    name: SellerClaw-Setup.exe
+    needs: wsl-engine
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: package
+      - uses: actions/download-artifact@v4
+        with:
+          name: wsl-engine
+          path: desktop/src-tauri/resources/engine
+      - name: Build
+        working-directory: desktop/src-tauri
+        run: |
+          npx --yes "$TAURI_CLI" build --bundles nsis --config ../packaging/no-updates.json -- --locked
+          mv ../target/release/bundle/nsis/*-setup.exe "$RUNNER_TEMP/SellerClaw-Setup.exe"
+      - name: Install and remove
+        shell: pwsh
+        timeout-minutes: 20
+        run: desktop/packaging/test/setup.ps1 "$env:RUNNER_TEMP\SellerClaw-Setup.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SellerClaw-Setup.exe
+          path: ${{ runner.temp }}/SellerClaw-Setup.exe
+          retention-days: 5
+
+  package-mac:
+    name: SellerClaw.dmg
+    needs: mac-disk
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./desktop/packaging/setup
+        with:
+          cache: package
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mac-pin-*
+          merge-multiple: true
+          path: desktop/engine/lima
+      - name: Build
+        env:
+          # Signed for nobody, which is what Apple's processors need to start it at all.
+          APPLE_SIGNING_IDENTITY: "-"
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          desktop/engine/lima/build-lima.sh
+          desktop/engine/lima/sign-lima.sh
+          cd desktop/src-tauri
+          npx --yes "$TAURI_CLI" build --target universal-apple-darwin --bundles app,dmg \
+            --config ../packaging/no-updates.json -- --locked
+          mv ../target/universal-apple-darwin/release/bundle/dmg/*.dmg "$RUNNER_TEMP/SellerClaw.dmg"
+      - name: What is in it
+        run: desktop/packaging/test/dmg.sh "$RUNNER_TEMP/SellerClaw.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SellerClaw.dmg
+          path: ${{ runner.temp }}/SellerClaw.dmg
+          retention-days: 5

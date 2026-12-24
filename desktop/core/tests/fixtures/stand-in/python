@@ -1,0 +1,16 @@
+#!/bin/sh
+# What the program runs inside the agent: `python -m sellerclaw_agent connect …`.
+case "$*" in
+    "-m sellerclaw_agent connect chatgpt --events")
+        echo "words for people" >&2
+        echo '{"event":"code","code":"GR7K-Q2MX","url":"https://auth.openai.com/codex/device"}'
+        read -r _
+        echo '{"event":"failed","error":"cancelled"}'
+        exit 1
+        ;;
+    "-m sellerclaw_agent connect claude --sign-in")
+        printf 'Paste code here > '
+        read -r code
+        [ "$code" = good ]
+        ;;
+esac

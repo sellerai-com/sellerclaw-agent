@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+# Removed, not updated: the programs of all users stop their agents and leave while the engine is still
+# here. What the agent keeps stays on the computer; the program itself removes that, before it is removed.
+if [ "$1" = remove ] && command -v pkill >/dev/null; then
+    # The kernel keeps fifteen letters of a program's name, and those are the name of this script as well:
+    # `--ignore-ancestors` leaves it out.
+    pkill --ignore-ancestors -TERM -x sellerclaw-desk || true
+    # The program gives itself 75 seconds. Whoever is still there then does not hold up the removal.
+    for _ in $(seq 80); do
+        pgrep --ignore-ancestors -x sellerclaw-desk >/dev/null || break
+        sleep 1
+    done
+fi

@@ -1,0 +1,9 @@
+{
+  "hosts": ["unix:///run/sellerclaw/docker.sock"],
+  "bridge": "sellerclaw0",
+  "iptables": false,
+  "ip6tables": false,
+  "features": { "containerd-snapshotter": false },
+  "storage-driver": "overlay2",
+  "log-driver": "local"
+}

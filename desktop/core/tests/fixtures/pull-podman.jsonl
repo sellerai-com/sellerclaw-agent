@@ -1,0 +1,24 @@
+{"status":"Pulling fs layer","progressDetail":{},"id":"b464cfdf2a63"}
+{"status":"Download complete","progressDetail":{},"id":"b464cfdf2a63"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"81bd8ed7ec67"}
+{"status":"Download complete","progressDetail":{},"id":"81bd8ed7ec67"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"197eb75867ef"}
+{"status":"Download complete","progressDetail":{},"id":"197eb75867ef"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"d7e507024086"}
+{"status":"Download complete","progressDetail":{},"id":"d7e507024086"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"34a64644b756"}
+{"status":"Download complete","progressDetail":{},"id":"34a64644b756"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"f18232174bc9"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Download complete","progressDetail":{},"id":"61ca4f733c80"}
+{"status":"Downloading","progressDetail":{"current":1236171,"total":15522356},"progress":"[===\u003e                                               ]  1.236MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":3237049,"total":3642247},"progress":"[============================================\u003e      ]  3.237MB/3.642MB","id":"f18232174bc9"}
+{"status":"Download complete","progressDetail":{},"id":"f18232174bc9"}
+{"status":"Downloading","progressDetail":{"current":4087714,"total":15522356},"progress":"[=============\u003e                                     ]  4.088MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":8028087,"total":15522356},"progress":"[=========================\u003e                         ]  8.028MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Downloading","progressDetail":{"current":11239253,"total":15522356},"progress":"[====================================\u003e              ]  11.24MB/15.52MB","id":"39c2ddfd6010"}
+{"status":"Download complete","progressDetail":{},"id":"39c2ddfd6010"}
+{"status":"Pulling fs layer","progressDetail":{},"id":"6769dc3a703c"}
+{"status":"Download complete","progressDetail":{},"id":"6769dc3a703c"}
+{"status":"Download complete","progressDetail":{},"id":"6769dc3a703c"}

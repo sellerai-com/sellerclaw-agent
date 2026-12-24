@@ -18,3 +18,6 @@
 **/*.pyc
 **/.pytest_cache
 **/.venv
+
+# The desktop program that installs this image: nothing here copies it, and its build output is large.
+sellerclaw-agent/desktop

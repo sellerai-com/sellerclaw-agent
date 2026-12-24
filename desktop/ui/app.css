@@ -1,0 +1,122 @@
+/* The program's own look: one narrow window, one drawing, one decision per screen. */
+@font-face{font-family:Geist;font-weight:100 900;font-display:block;src:url(fonts/geist-latin.woff2) format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Geist;font-weight:100 900;font-display:block;src:url(fonts/geist-cyrillic.woff2) format("woff2");
+  unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+
+:root{color-scheme:dark;--bg:#131619;--panel:#1a1d21;--line:#2a2e33;--ink:#fff;--ink2:#cdcecf;--ink3:#a4a7aa;
+  --accent:#c5e756;--main:#c5e756;--on-main:#12160a;--quiet:#23272c;--quiet-ink:#fff;--screen:#060708;--fill:#c5e756;--metal:#3a3f45;--metal2:#565c63;
+  --ok:#c5e756;--ok-bg:#28311a;--warn:#ffd147;--warn-bg:#372d10;--off:#cdcecf;--off-bg:#2a2e33;--bad:#ff9a8f;--bad-bg:#3b1b19}
+@media (prefers-color-scheme:light){
+:root{color-scheme:light;--bg:#fff;--panel:#f5f8f2;--line:#d6ded0;--ink:#12201a;--ink2:#24322b;--ink3:#516057;
+  --accent:#1f6a43;--main:#17392b;--on-main:#fff;--quiet:#ebf0e6;--quiet-ink:#12201a;--screen:#17392b;--fill:#1f6a43;--metal:#b3c0ac;--metal2:#89978e;
+  --ok:#1a6b3f;--ok-bg:#e0f3e6;--warn:#8a5200;--warn-bg:#fdf0d3;--off:#414f47;--off-bg:#e3e9de;--bad:#b3261e;--bad-bg:#fbe5e3}
+}
+
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:400 15px/1.5 Geist,Inter,system-ui,sans-serif;overflow:hidden}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* One column. When a language needs more room the drawing gives way first, then the window scrolls. */
+main{height:100%;overflow-y:auto;display:flex;flex-direction:column;padding:28px 32px}
+main>*,.grow>*{flex-shrink:0}
+.grow{display:contents}
+.grow>:first-child{margin-top:auto}
+.grow>:last-child{margin-bottom:auto}
+.mid{text-align:center}
+
+.art{display:block;width:288px;height:172px;margin-inline:auto;margin-bottom:28px;flex:0 1 172px;min-height:72px}
+.art.small{width:140px;height:84px;flex-basis:84px;min-height:56px;margin-bottom:12px}
+.art.medium{width:220px;height:131px;flex-basis:131px;margin-bottom:20px}
+.art.sky{width:220px;height:197px;flex-basis:197px;margin-bottom:20px}
+
+h2{font-size:24px;line-height:1.2;font-weight:600;letter-spacing:-.015em;margin:0 0 8px;text-wrap:balance;outline:none}
+p{margin:0 0 8px;color:var(--ink2);text-wrap:pretty}
+.note{font-size:13px;color:var(--ink3);margin:0}
+.end{display:flex;flex-direction:column;gap:8px;padding-top:16px}
+.end .note{text-align:center;padding-top:4px}
+
+button{font:600 15px/1.25 Geist,Inter,system-ui,sans-serif;border:0;border-radius:8px;min-height:44px;padding:10px 20px;cursor:pointer;background:var(--quiet);color:var(--quiet-ink)}
+button.main{background:var(--main);color:var(--on-main)}
+button.bare{background:none;color:var(--ink2);font-weight:500}
+button.danger{background:var(--bad-bg);color:var(--bad)}
+button:hover{filter:brightness(1.07)}
+button:focus-visible{outline:2px solid var(--main);outline-offset:2px}
+button[aria-disabled=true]{opacity:.45;cursor:default;filter:none}
+/* Pressed, and the program is still at it. */
+button[aria-busy=true]::before{content:"";display:inline-block;width:.9em;height:.9em;margin-right:.5em;vertical-align:-.1em;border-radius:50%;border:2px solid;border-top-color:transparent;animation:spin 1s linear infinite}
+
+.meter{height:8px;border-radius:4px;background:var(--quiet);overflow:hidden;margin:4px 0 8px}
+.meter svg{display:block;width:100%;height:100%}
+.meter rect{fill:var(--fill);transition:width .3s}
+.steps{list-style:none;margin-block:16px 0;padding:0;display:grid;gap:10px}
+.steps li{display:flex;gap:12px;align-items:center;color:var(--ink3)}
+.steps li.now{color:var(--ink);font-weight:500}
+.steps li.done{color:var(--ink2)}
+.steps svg{width:20px;height:20px;flex:none}
+.steps .spin{margin:2px}
+.steps span{margin-left:auto;text-align:right;font-size:13px;font-weight:400;color:var(--ink3);font-variant-numeric:tabular-nums}
+
+.code{display:grid;place-items:center;min-height:84px;font-weight:600;font-size:36px;line-height:1;letter-spacing:.08em;background:var(--panel);border-radius:12px;padding:16px 12px;margin:16px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;user-select:all}
+.wait{display:flex;gap:10px;align-items:center;justify-content:center;color:var(--ink2);font-size:14px;margin:0;min-height:24px}
+.wait.ok{color:var(--ok)}
+.wait svg{width:20px;height:20px;flex:none}
+.end .wait{min-height:44px}
+.spin{display:inline-block;width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--ink);animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(1turn)}}
+
+.pill{align-self:center;display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;margin-bottom:12px}
+.grow:not(.mid)>.pill{align-self:start}
+.pill svg,.pill .spin{width:14px;height:14px}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.off{background:var(--off-bg);color:var(--off)}
+
+.rows{margin-top:16px;border-top:1px solid var(--line)}
+.row{display:flex;gap:16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.row div{flex:1;min-width:0}
+.row b{display:block;font-weight:500}
+.row small{display:block;font-size:13px;line-height:1.4;color:var(--ink3);text-wrap:pretty}
+.row button{min-height:36px;padding:6px 14px;font-size:14px;flex:none}
+.row .sw{width:44px;height:26px;border-radius:13px;background:var(--metal);position:relative;padding:0;min-height:0}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s}
+.row .sw[aria-checked=true]{background:var(--main)}
+.sw[aria-checked=true]::after{transform:translateX(18px);background:var(--on-main)}
+.foot{display:flex;flex-wrap:wrap;gap:8px;padding-top:16px}
+.foot button{flex:1 1 auto;font-size:14px;padding:10px 12px}
+
+/* The quiet last line. */
+.fine{display:flex;flex-wrap:wrap;gap:0 16px;justify-content:space-between;align-items:center;margin:8px 0 -16px;min-height:32px;font-size:13px;color:var(--ink3)}
+.fine:not(:has(button)){justify-content:center}
+button.link{min-height:32px;padding:4px 8px;margin-right:-8px;background:none;color:var(--ink3);font-size:13px;font-weight:400}
+button.link:hover{color:var(--ink)}
+
+.how{margin-block:12px 0;padding-left:20px;color:var(--ink2);display:grid;gap:8px}
+.how b{color:var(--ink)}
+.what{list-style:none;margin-block:12px 0;padding:0;display:grid;gap:10px;color:var(--ink2)}
+.what li{display:flex;gap:12px}
+.what li.w{color:var(--ink);font-weight:500}
+.what li.w svg{color:var(--warn)}
+.what svg{width:20px;height:20px;flex:none;margin-top:1px}
+
+.pick{display:flex;gap:14px;align-items:center;text-align:left;width:100%;background:var(--panel);color:var(--ink);padding:14px 16px;margin-top:8px;font-weight:400;line-height:1.25;border-radius:8px;border:1px solid var(--line)}
+button.pick:hover{border-color:var(--accent)}
+.pick svg{width:18px;height:18px;flex:none;margin-left:-8px;color:var(--ink3)}
+.pick span{flex:1;min-width:0}
+.pick b{display:block;font-weight:600}
+.pick small{display:block;font-size:13px;line-height:1.4;color:var(--ink3)}
+.pick em{font-style:normal;font-size:13px;font-weight:600;color:var(--ok)}
+.pick em.out{color:var(--warn)}
+.pick+.note{margin-top:16px}
+
+/* Claude Code's own window: always dark, as wide as the window allows. */
+.pane{position:relative;height:214px;margin:14px -20px;background:#060708;border-radius:8px;overflow:hidden}
+.pane .xterm{height:100%;padding:8px 2px 8px 10px}
+.pane .xterm .xterm-viewport{background:#060708}
+.pane:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.pane .wait{position:absolute;inset:0;z-index:1;margin:0;padding:0 32px;text-align:center;background:#060708;color:#cdcecf}
+.pane .spin{border-color:#2a2e33;border-top-color:#fff}
+
+@media (prefers-reduced-motion:reduce){.spin,button[aria-busy=true]::before{animation-duration:4s}*{transition:none!important}}
+@media (forced-colors:active){button,.pane,.pill,.meter{border:1px solid ButtonBorder}.sw::after{background:ButtonText}.meter rect{fill:Highlight}}

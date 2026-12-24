@@ -1,0 +1,7 @@
+{
+  "data-root": "/mnt/lima-data/docker",
+  "host-gateway-ips": ["192.168.5.2"],
+  "features": { "containerd-snapshotter": false },
+  "storage-driver": "overlay2",
+  "log-driver": "local"
+}

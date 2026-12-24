@@ -1,0 +1,55 @@
+# The virtual machine in which the agent runs on a Mac. The program fills in the names between @ and
+# writes the result before every start, so that a machine made by an older program follows this file too.
+vmType: @VM_TYPE@
+os: Linux
+# Read once, when the machine is made.
+images:
+- location: @IMAGE@
+  digest: sha256:@SHA256@
+cpus: @CPUS@
+memory: @MEMORY@
+# The system: as large as the image, never grows.
+disk: "1GiB"
+# What Docker stores, the agent's own data included. It outlives the system's disk.
+additionalDisks:
+- name: data
+  format: true
+  fsType: ext4
+  mountPoint: /mnt/lima-data
+
+# Nothing of the Mac's owner goes into it: no folders, no keys, no name.
+mounts: []
+user:
+  name: alpine
+  uid: 1000
+  comment: SellerClaw
+  home: /home/alpine
+ssh:
+  localPort: 0
+  loadDotSSHPubKeys: false
+  forwardAgent: false
+  overVsock: false
+propagateProxyEnv: false
+
+networkOpts:
+  # Off: the agent visits pages of strangers, and programs on a Mac trust whoever comes from the Mac
+  # itself. On only for a cloud that runs on this computer.
+  hostLoopback: @LOOPBACK@
+hostResolver:
+  hosts:
+    host.docker.internal: host.lima.internal
+
+# Everything is in the image already, and nothing may be asked of the internet during a start.
+containerd:
+  system: false
+  user: false
+video:
+  display: none
+provision:
+- mode: dependency
+  skipDefaultDependencyResolution: true
+  script: "#!/bin/sh"
+
+portForwards:
+- guestSocket: /var/run/docker.sock
+  hostSocket: docker.sock

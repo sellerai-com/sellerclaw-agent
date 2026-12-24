@@ -1,0 +1,11 @@
+{
+  "name": "sellerclaw-desktop-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "look": "python3 -m http.server 3480 --bind 127.0.0.1",
+    "test": "node --test test/*.test.js",
+    "layout": "node test/layout.js",
+    "behaviour": "node test/behaviour.js"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "All the window may do: ask for the screen, send a press, and hear the two events",
+  "windows": ["main"],
+  "permissions": [
+    "allow-view",
+    "allow-act",
+    "allow-copy",
+    "allow-open-link",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

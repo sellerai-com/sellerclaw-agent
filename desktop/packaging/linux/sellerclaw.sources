@@ -1,0 +1,6 @@
+# Updates of the SellerClaw program. Comes and goes with the package sellerclaw-desktop.
+Types: deb
+URIs: https://github.com/sellerai-com/sellerclaw-agent/releases/download/desktop-apt/
+Suites: ./
+Architectures: amd64
+Signed-By: /usr/share/keyrings/sellerclaw.asc

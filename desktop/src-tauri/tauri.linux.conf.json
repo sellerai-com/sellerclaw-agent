@@ -1,0 +1,25 @@
+{
+  "productName": "sellerclaw-desktop",
+  "bundle": {
+    "targets": ["deb"],
+    "longDescription": "Installs the agent, keeps it running in the background and up to date, without a terminal.",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": [
+          "podman (>= 4.7)",
+          "ca-certificates",
+          "uidmap",
+          "passt",
+          "slirp4netns | podman (>= 5)",
+          "catatonit | tini | dumb-init",
+          "dbus-user-session",
+          "xdg-utils"
+        ],
+        "recommends": ["xdg-desktop-portal"],
+        "desktopTemplate": "../packaging/linux/sellerclaw-desktop.desktop",
+        "preRemoveScript": "../packaging/linux/prerm"
+      }
+    }
+  }
+}

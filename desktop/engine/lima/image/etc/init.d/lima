@@ -1,0 +1,26 @@
+#!/sbin/openrc-run
+# What cloud-init does for Lima in other images, without 60 MB of Python and seconds of every start:
+# the ssh key of the program, then Lima's own boot scripts. They bring Lima's agent and mount the disk
+# with everything Docker keeps.
+
+description="Prepares the machine as Lima asks"
+
+depend() {
+	need localmount net
+	before docker
+}
+
+start() {
+	export LIMA_CIDATA_MNT=/mnt/lima-cidata
+	ebegin "Running Lima's boot scripts"
+	mkdir -p -m 700 $LIMA_CIDATA_MNT
+	mount -t iso9660 -o ro,mode=0700,dmode=0700,overriderockperm,exec,uid=0 /dev/disk/by-label/cidata $LIMA_CIDATA_MNT || return 1
+	sed -n 's/^ *- "\(ssh-.*\)"$/\1/p' $LIMA_CIDATA_MNT/user-data >/home/alpine/.ssh/authorized_keys
+	$LIMA_CIDATA_MNT/boot.sh >/var/log/lima.log 2>&1
+	# Without its disk Docker would start empty on the system's one.
+	mountpoint -q /mnt/lima-data
+	eend $? "Lima's boot scripts failed" || return 1
+	# What Docker deletes is given back to the Mac at once; the rest is what a sudden end left behind.
+	mount -o remount,discard /mnt/lima-data && fstrim /mnt/lima-data
+	return 0
+}
