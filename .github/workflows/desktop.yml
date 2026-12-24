@@ -48,7 +48,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Unit tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Tests of the window
         working-directory: desktop/ui
         run: npm test
@@ -240,6 +240,8 @@ jobs:
       - name: Room for the agent
         run: |
           sudo rm -rf /Library/Developer/CoreSimulator ~/Library/Android/sdk
+          # Spotlight takes two of the four processors.
+          sudo mdutil -a -i off
           df -h /
       - name: Lima
         run: |
@@ -285,6 +287,9 @@ jobs:
           sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support vm.loadavg
           vm_stat
           cp /tmp/scd/lima/vm/*.log /tmp/scd/lima/vm/lima.yaml "$RUNNER_TEMP/engine/" || true
+          LIMA_HOME=/tmp/scd/lima desktop/src-tauri/resources/engine/lima/bin/limactl --tty=false shell --workdir / vm \
+            sudo sh -c 'uptime; cat /mnt/lima-data/docker/containers/*/config.v2.json /var/log/docker.log; dmesg' \
+            </dev/null >"$RUNNER_TEMP/engine/docker.log" 2>&1 || true
           tail -n 60 "$RUNNER_TEMP"/engine/*.log
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.engine.outcome == 'failure' }}
@@ -292,6 +297,7 @@ jobs:
           name: proof-mac-engine
           path: ${{ runner.temp }}/engine
           retention-days: 5
+      # Only when nothing is left of the engine alone: with two machines at once GitHub loses its Mac.
       - name: From the first start to the removal
         timeout-minutes: 60
         run: |

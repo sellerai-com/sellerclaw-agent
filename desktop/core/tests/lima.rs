@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sellerclaw_desktop_core::config::{Config, Profile};
-use sellerclaw_desktop_core::docker_api::DockerApi;
+use sellerclaw_desktop_core::docker_api::{ApiError, DockerApi};
 use sellerclaw_desktop_core::engine::lima::Lima;
 use sellerclaw_desktop_core::engine::{Check, Engine};
 use sellerclaw_desktop_core::host::{Cmd, Host, Output, RealHost, Running, Stream};
@@ -27,6 +27,8 @@ use tokio::time::sleep;
 
 const NAME: &str = "scdesk-lima-test";
 const PORT: u16 = 18011;
+/// Of the 150 MB. A new system goes on writing to its own disk meanwhile.
+const GIVEN_BACK: u64 = 100_000_000;
 
 /// This computer, and on Linux the two questions only a Mac can answer.
 struct ThisMac;
@@ -129,8 +131,17 @@ async fn a_container_lives_through_everything_the_program_does() {
     let api = DockerApi::new(engine.clone());
     println!("           api {}, {} bytes", api.ping().await.unwrap(), engine.disk_used().await.unwrap());
     let image = std::env::var("SCDESK_IMAGE").unwrap_or_else(|_| "quay.io/libpod/alpine:latest".into());
-    let mut pull = api.pull(&image).await.unwrap();
-    while pull.next(false).await.unwrap().is_some() {}
+    let pull = async || {
+        let mut pull = api.pull(&image).await?;
+        while pull.next(false).await?.is_some() {}
+        Ok::<_, ApiError>(())
+    };
+    // The internet is not what is tried out here.
+    let mut tries = 1..10;
+    while let Err(error) = pull().await {
+        println!("           {error}");
+        tries.next().unwrap();
+    }
     clock.lap("pull");
 
     // The container answers with what is in its volume and with what this computer says to it.
@@ -182,9 +193,14 @@ async fn a_container_lives_through_everything_the_program_does() {
     assert!(page_within(PORT, 60).await.unwrap().contains("hello"));
     clock.lap("the container and its port");
 
-    // Power cut: the process with the machine is gone from one moment to the next.
-    let pid = fs::read_to_string(home.join("lima/vm/ha.pid")).unwrap();
-    assert!(std::process::Command::new("kill").args(["-9", pid.trim()]).status().unwrap().success());
+    // Power cut: the machine is gone from one moment to the next. QEMU is a process of its own.
+    // Linux takes five seconds to put on the disk that the container runs.
+    sleep(Duration::from_secs(10)).await;
+    let files = fs::read_dir(home.join("lima/vm")).unwrap().map(|file| file.unwrap().path());
+    let pids = files.filter(|file| file.extension().is_some_and(|name| name == "pid"));
+    let pids: Vec<_> = pids.map(|file| fs::read_to_string(file).unwrap().trim().to_owned()).collect();
+    assert!(!pids.is_empty());
+    std::process::Command::new("kill").arg("-9").args(&pids).status().unwrap();
     while api.ping().await.is_ok() {
         sleep(Duration::from_millis(200)).await;
     }
@@ -215,13 +231,13 @@ async fn a_container_lives_through_everything_the_program_does() {
     let mut left = full;
     for _ in 0..60 {
         left = engine.disk_used().await.unwrap();
-        if left + 140_000_000 < full {
+        if left + GIVEN_BACK < full {
             break;
         }
         sleep(Duration::from_secs(1)).await;
     }
     println!("           {full} bytes, then {left}");
-    assert!(left + 140_000_000 < full, "deleted files are given back");
+    assert!(left + GIVEN_BACK < full, "deleted files are given back");
     clock.lap("the space is back");
 
     engine.remove().await.unwrap();

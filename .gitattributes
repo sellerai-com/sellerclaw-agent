@@ -1,0 +1,3 @@
+# Every file is the same on every system: Git for Windows would give install.sh line endings with which
+# it is no script any more, and what is built from this tree there would differ.
+* -text
