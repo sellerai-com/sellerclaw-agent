@@ -36,7 +36,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0MTk0NEYyRkEwOTBGNEIKUldSTER3bjY4a1FaMURFOVRheE5uZnhwSGJpM3JkbkNvZ3I3QmZ6d1I0bFU5RXVjcWkvSnMyZUIK",
       "endpoints": ["https://github.com/sellerai-com/sellerclaw-agent/releases/download/desktop-latest/latest.json"],
       "requireSignedVersion": true,
       "windows": { "installMode": "quiet" }

@@ -48,9 +48,9 @@ manager. None of them goes into a chat, a commit or a log.
 
 | Secret | What it is | Where it comes from |
 |---|---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | signs updates for macOS and Windows | made once, see below |
+| `TAURI_SIGNING_PRIVATE_KEY` | signs updates for macOS and Windows | made on 25 December 2026, see below |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password | the same |
-| `APT_GPG_PRIVATE_KEY` | signs the apt repository | made once, see below |
+| `APT_GPG_PRIVATE_KEY` | signs the apt repository | made on 25 December 2026, see below |
 | `APT_GPG_PASSPHRASE` | its password | the same |
 | `APPLE_CERTIFICATE` | Developer ID Application certificate with its key, `.p12` in base64 | the owner's `.cer` and our key, see below |
 | `APPLE_CERTIFICATE_PASSWORD` | the password of the `.p12` | chosen while making it |
@@ -63,6 +63,9 @@ manager. None of them goes into a chat, a commit or a log.
 | `AZURE_ARTIFACT_SIGNING_ACCOUNT`, `AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE` | names | the same page; the profile's type is Public Trust |
 
 Put one in: `gh secret set NAME -R sellerai-com/sellerclaw-agent < file`.
+
+The first four are set, and their public halves are in the tree. **Do not make them again**: a program that is
+installed believes only the key it came with. The commands show how they were made.
 
 ### Updates of macOS and Windows
 

@@ -55,6 +55,12 @@ class GitHub:
         return lines
 
 
+@pytest.fixture(autouse=True)
+def no_apt_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key in the tree is the real one, and only the release has its other half."""
+    monkeypatch.setattr(publish, "LINUX", tmp_path / "no key")
+
+
 @pytest.fixture
 def github(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHub:
     tools = tmp_path / "bin"
