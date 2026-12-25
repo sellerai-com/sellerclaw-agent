@@ -191,6 +191,22 @@ def test_the_apt_repository_holds_no_beta(github: GitHub, built: Build) -> None:
     assert "desktop-apt" not in github.releases
 
 
+def test_a_release_that_another_job_made_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub refuses a second one at once and lists the first a moment later."""
+
+    def refused(*args: object) -> None:
+        raise subprocess.CalledProcessError(1, "gh")
+
+    listed = [False, False, False, True]
+    monkeypatch.setattr(publish, "LISTED_LATE_S", 0)
+    monkeypatch.setattr(publish, "gh", refused)
+    monkeypatch.setattr(publish, "exists", lambda tag: listed.pop(0))
+    assert publish.rolling("desktop-latest") == "desktop-latest"
+    monkeypatch.setattr(publish, "exists", lambda tag: False)
+    with pytest.raises(subprocess.CalledProcessError):
+        publish.rolling("desktop-latest")
+
+
 def test_nothing_is_not_a_release(github: GitHub, tmp_path: Path) -> None:
     (tmp_path / "files").mkdir()
 

@@ -24,6 +24,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import latest_json
@@ -42,6 +43,8 @@ ROLLING = {
     "desktop-apt": "SellerClaw's apt repository",
 }
 
+#: Between two looks for a release that another job has just made.
+LISTED_LATE_S = 2.0
 
 STABLE = "Built from this tag."
 BETA = """For testers: this version signs in on staging-app.sellerclaw.ai, not on app.sellerclaw.ai.
@@ -75,8 +78,8 @@ def rolling(tag: str) -> str:
         try:
             gh("release", "create", tag, "--title", ROLLING[tag], "--notes", notes, "--prerelease", "--latest=false")
         except subprocess.CalledProcessError:
-            # Another job of the same run was faster.
-            if not exists(tag):
+            # Another job of the same run was faster, and GitHub lists its release a moment later.
+            if not any(exists(tag) or time.sleep(LISTED_LATE_S) for _ in range(10)):
                 raise
     return tag
 
