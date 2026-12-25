@@ -43,8 +43,8 @@ jobs" is safe for as long as GitHub offers it.
 ## Secrets
 
 Settings → Secrets and variables → Actions of `sellerai-com/sellerclaw-agent`. The files they are made from
-stay in `~/sellerclaw-signing` on the owner's computer (`chmod 700`), and a copy in the company's password
-manager. None of them goes into a chat, a commit or a log.
+stay in `~/sellerclaw-signing` on the owner's computer (`chmod 700`), and an encrypted
+copy in a private repository; pack it again when a file is added. None of them goes into a chat, a commit or a log.
 
 | Secret | What it is | Where it comes from |
 |---|---|---|
