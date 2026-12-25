@@ -206,6 +206,59 @@ def test_telegram_has_its_line_only_when_it_is_connected_to_the_agent(
     assert (feed.snapshot() or {})["messengers"] == lines
 
 
+def _telegram(**account: Any) -> dict[str, Any]:
+    telegram = {"configured": True, "enabled": True, **account}
+    return {"channels": {"telegram": telegram}, "channelAccounts": {"telegram": [telegram]}}
+
+
+#: As OpenClaw 2026.12.17 answers for a bot whose token was revoked.
+REFUSED = {
+    "running": False,
+    "lifecycle": "blocked",
+    "terminalDisconnect": True,
+    "healthState": "terminal-disconnect",
+    "lastError": "Telegram bot token unauthorized (getMe returned 401 from Telegram)",
+}
+
+
+def _reasons(feed: EventFeed) -> list[tuple[str, str | None]]:
+    return [(event["kind"], event.get("reason")) for event in (feed.snapshot() or {})["events"]][::-1]
+
+
+def test_a_refused_bot_token_is_named_until_the_bot_answers(feed: EventFeed) -> None:
+    for _ in range(5):
+        feed.saw_channels(_telegram(**REFUSED))
+    assert (feed.snapshot() or {})["messengers"] == [
+        {"channel": "telegram", "connected": False, "reason": "bot_token"}
+    ]
+    assert _reasons(feed) == [("messenger_down", "bot_token")]
+    feed.saw_channels(_telegram(running=True, connected=True))
+    assert (feed.snapshot() or {})["messengers"] == [{"channel": "telegram", "connected": True}]
+    assert _reasons(feed) == [("messenger_down", "bot_token"), ("messenger_up", None)]
+
+
+def test_a_token_refused_after_a_plain_loss_is_told_once(feed: EventFeed) -> None:
+    lost = {"running": True, "connected": False}
+    for account in (lost, lost, lost, REFUSED, REFUSED, lost, REFUSED):
+        feed.saw_channels(_telegram(**account))
+    assert _reasons(feed) == [("messenger_down", None), ("messenger_down", "bot_token")]
+
+
+def test_only_telegram_is_told_to_have_a_bot_token(feed: EventFeed) -> None:
+    for _ in range(3):
+        feed.saw_channels(_channels(connected=False, terminalDisconnect=True))
+    assert (feed.snapshot() or {})["messengers"] == [{"channel": "whatsapp", "connected": False}]
+    assert _reasons(feed) == [("messenger_down", None)]
+
+
+def test_the_reason_outlives_a_restart(tmp_path: Path) -> None:
+    feed = EventFeed(path=tmp_path / "events.json")
+    for _ in range(3):
+        feed.saw_channels(_telegram(**REFUSED))
+    asyncio.run(feed.save())
+    assert _reasons(EventFeed(path=tmp_path / "events.json")) == [("messenger_down", "bot_token")]
+
+
 def test_plan(feed: EventFeed) -> None:
     def chatgpt(state: str, until: str | None = None) -> dict[str, Any]:
         return {"provider": "chatgpt", "state": state, "resumes_at": until}

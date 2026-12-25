@@ -63,7 +63,10 @@ MAX_TASKS: Final = 20
 MESSENGERS: Final = ("whatsapp", "telegram")
 _FAILED_RUNS: Final = frozenset({"failed", "timeout"})
 #: All an event may carry besides ``at`` and ``kind``.
-_DETAILS: Final = ("channel", "name", "provider", "seconds", "until", "version")
+_DETAILS: Final = ("channel", "name", "provider", "reason", "seconds", "until", "version")
+
+#: Why a messenger does not answer, where only the owner can help.
+BOT_TOKEN_REFUSED: Final = "bot_token"
 
 
 def _harmless(
@@ -111,6 +114,9 @@ class _Messenger:
     connected: bool
     misses: int = 0
     told_down: bool = False
+    #: ``BOT_TOKEN_REFUSED``, or nothing we could name.
+    reason: str | None = None
+    told_reason: bool = False
 
 
 @dataclass
@@ -223,17 +229,20 @@ class EventFeed:
                 continue
             up = state.get("connected")
             up = up if isinstance(up, bool) else state.get("running") is True
+            # OpenClaw gives Telegram up for good only when Telegram does not accept the bot's token.
+            refused = name == "telegram" and not up and state.get("terminalDisconnect") is True
+            reason = BOT_TOKEN_REFUSED if refused else None
             if before is None:
-                self._messengers[name] = _Messenger(connected=up)
+                self._messengers[name] = _Messenger(connected=up, reason=reason)
                 continue
-            before.connected = up
+            before.connected, before.reason = up, reason
             before.misses = 0 if up else before.misses + 1
             # WhatsApp renews its connection now and then: one look at a bad moment is no news.
-            if before.misses == 2:
-                before.told_down = True
-                self._add("messenger_down", channel=name)
+            if before.misses == 2 or (before.told_down and reason and not before.told_reason):
+                before.told_down, before.told_reason = True, reason is not None
+                self._add("messenger_down", channel=name, reason=reason)
             elif up and before.told_down:
-                before.told_down = False
+                before.told_down = before.told_reason = False
                 self._add("messenger_up", channel=name)
 
     @_harmless
@@ -317,9 +326,9 @@ class EventFeed:
         return {
             "events": self._in_order()[::-1],
             "messengers": [
-                {"channel": name, "connected": self._messengers[name].connected}
+                {"channel": name, "connected": its.connected, **({"reason": its.reason} if its.reason else {})}
                 for name in MESSENGERS
-                if name in self._messengers
+                if (its := self._messengers.get(name)) is not None
             ],
             "up_since": _iso(self._up_since) if self._up_since is not None else None,
         }
