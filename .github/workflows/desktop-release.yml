@@ -22,6 +22,8 @@ env:
   CARGO_TERM_COLOR: always
   TAURI_CLI: "@tauri-apps/cli@2.13.1"
   TAURI_LINUX_AYATANA_APPINDICATOR: "true"
+  # The cloud that the program is built for: a beta signs in on staging.
+  SELLERCLAW_BUILD_ENV: ${{ contains(github.ref_name, '-beta.') && 'staging' || 'production' }}
 
 jobs:
   plan:
@@ -109,7 +111,8 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       DEB_VERSION: ${{ needs.plan.outputs.deb_version }}
-      APT: ${{ needs.plan.outputs.apt }}
+      # A package with our source is replaced by the stable version, which signs in on production.
+      APT: ${{ needs.plan.outputs.apt == 'true' && needs.plan.outputs.prerelease == 'false' }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./desktop/packaging/setup
@@ -124,7 +127,7 @@ jobs:
           npx --yes "$TAURI_CLI" build --bundles deb "${args[@]}" -- --locked
           mkdir -p "$RUNNER_TEMP/out"
           ../packaging/linux/finish-deb.sh ../target/release/bundle/deb/*.deb \
-            "$RUNNER_TEMP/out/sellerclaw-desktop_${VERSION}_amd64.deb" "$DEB_VERSION" "$source"
+            "$RUNNER_TEMP/out/sellerclaw_${VERSION}_amd64.deb" "$DEB_VERSION" "$source"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -201,7 +204,7 @@ jobs:
           if [ "$SIGNED" = true ]; then mv "$bundle"/macos/*.app.tar.gz* "$RUNNER_TEMP/out/"; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ needs.plan.outputs.mac == 'true' && 'signed-mac' || 'unsigned-mac' }}
+          name: ${{ (needs.plan.outputs.mac == 'true' || needs.plan.outputs.prerelease == 'true') && 'publish-mac' || 'unsigned-mac' }}
           path: ${{ runner.temp }}/out
           if-no-files-found: error
 
@@ -265,7 +268,7 @@ jobs:
           desktop/packaging/test/setup.ps1 $setup -Signed:($env:SIGNED -eq 'true')
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ needs.plan.outputs.windows == 'true' && 'signed-windows' || 'unsigned-windows' }}
+          name: ${{ (needs.plan.outputs.windows == 'true' || needs.plan.outputs.prerelease == 'true') && 'publish-windows' || 'unsigned-windows' }}
           path: ${{ runner.temp }}/out
           if-no-files-found: error
 
@@ -300,14 +303,15 @@ jobs:
         run: python3 desktop/packaging/publish.py --tag "$GITHUB_REF_NAME" --files out
 
   # After Linux, because both write to the same releases. One system does not wait for the other to be
-  # repaired: what is built and signed goes out, and `latest.json` names only that.
-  publish-signed:
+  # repaired: what is built goes out, and `latest.json` names only what is signed. A stable version is
+  # never published unsigned; the testers of a beta know what the system's warning means.
+  publish-others:
     name: Publish macOS and Windows
     needs: [plan, mac, windows, publish-linux]
     if: >-
       ${{ !cancelled() && needs.publish-linux.result == 'success' && (
-        (needs.plan.outputs.mac == 'true' && needs.mac.result == 'success') ||
-        (needs.plan.outputs.windows == 'true' && needs.windows.result == 'success')) }}
+        ((needs.plan.outputs.mac == 'true' || needs.plan.outputs.prerelease == 'true') && needs.mac.result == 'success') ||
+        ((needs.plan.outputs.windows == 'true' || needs.plan.outputs.prerelease == 'true') && needs.windows.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -316,7 +320,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          pattern: signed-*
+          pattern: publish-*
           merge-multiple: true
           path: out
       - name: Publish

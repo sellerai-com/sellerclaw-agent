@@ -14,14 +14,21 @@ jobs" is safe for as long as GitHub offers it.
 |---|---|---|
 | `desktop-vX.Y.Z` | the files of one version | never |
 | `desktop-latest` | `SellerClaw.dmg`, `SellerClaw-Setup.exe`, `SellerClaw.deb`, `latest.json`, and every disk of the Mac engine | with each stable version |
-| `desktop-beta` | the same names for the last beta; a stable version replaces its `latest.json` | with each beta |
-| `desktop-apt` | the apt repository | with each stable version, and with the betas before the first one |
+| `desktop-beta` | the same names for the last beta | with each beta |
+| `desktop-apt` | the apt repository | with each stable version |
 
+- **A beta signs in on staging, a stable version on production**; the workflow builds it in, and the two
+  channels never update into each other. On one computer: "Remove from this computer" in the program first,
+  then install the other one.
+- The dashboard hands them out: staging the beta, production the stable version, each for the systems in
+  `VITE_DESKTOP_APPS` of `deploy/<site>/Dockerfile.ui` in `sellerclaw`. Its deploy stops while a file it offers
+  is not here, so the program is released first, and the agent it needs before that.
 - The workflow makes the last three on their first use. **Never move or delete their tags**, and keep
   "immutable releases" off in the repository's settings: both would end all downloads and updates.
 - The repository's "latest" release is the agent's: every release here is made with `--latest=false`.
-- A system without its secrets is built unsigned, stays an artifact of the run and is not published. The
-  others do not wait for it. Half of a system's secrets stops the release.
+- A system without its secrets is built unsigned. A stable version of it stays an artifact of the run and is
+  not published; a beta is, and the system warns whoever opens it. The others do not wait for it. Half of a
+  system's secrets stops the release.
 - `get.sellerclaw.ai/mac`, `/windows` and `/linux` lead to the three files on `desktop-latest`.
 - The Mac engine's disk is downloaded by the program, not shipped in it. After a change in
   `engine/lima/image/` raise `engine/lima/VERSION`: the next release builds the disk for both processors and
@@ -102,7 +109,7 @@ can create a Developer ID certificate.
 1. An agent release that has every address in `core/src/container.rs`: the program installs
    `sellerclaw-agent:latest`, and `desktop.yml` proves the program with that one.
 2. The updater's key, the apt key with `sellerclaw.asc` in the tree, and the secrets above.
-3. A beta: install it from `desktop-beta` on each system, then publish a second beta and see it arrive by
+3. A signed beta: install it from `desktop-beta` on each system, then publish a second one and see it arrive by
    itself (macOS, Windows). Remove one of them with "Delete the application data" and one without.
 4. The three redirects of `get.sellerclaw.ai`.
 

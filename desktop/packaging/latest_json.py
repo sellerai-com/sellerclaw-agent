@@ -3,7 +3,8 @@
     python3 packaging/latest_json.py --version 0.2.0 --files DIR --url https://…/download/desktop-v0.2.0
 
 Lists every system whose signed file lies in DIR and no other: the updater reads the whole list before
-it looks at its own line, so a line without a file would stop the updates of everybody.
+it looks at its own line, so a line without a file would stop the updates of everybody. A beta may be
+unsigned, and then it is not in the list; an unsigned stable version is a mistake.
 """
 
 from __future__ import annotations
@@ -48,6 +49,8 @@ def manifest(files: Path, version: str, url: str) -> dict[str, object] | None:
     platforms = {}
     for ending, systems in SYSTEMS.items():
         found = sorted(files.glob(f"*{ending}"))
+        if "-beta." in version:
+            found = [file for file in found if file.with_name(f"{file.name}.sig").exists()]
         if len(found) > 1:
             raise SystemExit(f"more than one file for {systems}: {[file.name for file in found]}")
         for file in found:

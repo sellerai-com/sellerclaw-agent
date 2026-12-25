@@ -8,8 +8,11 @@ for ever at its own release `desktop-vX.Y.Z`. The rolling releases keep their ad
 their files:
 
     desktop-latest  the last stable version under fixed names, and `latest.json` for its updates
-    desktop-beta    the same for pre-releases
+    desktop-beta    the same for pre-releases, which sign in on staging
     desktop-apt     the apt repository, stable versions only
+
+The two channels never mix: a program that changed over would look for its owner's account in the
+other cloud.
 
 Safe to run again after a failure.
 """
@@ -38,6 +41,17 @@ ROLLING = {
     "desktop-beta": "SellerClaw for Mac, Windows and Linux, beta",
     "desktop-apt": "SellerClaw's apt repository",
 }
+
+
+STABLE = "Built from this tag."
+BETA = """For testers: this version signs in on staging-app.sellerclaw.ai, not on app.sellerclaw.ai.
+
+Until the program is signed, macOS and Windows warn about it:
+
+- **macOS**: open it, close the warning, then System Settings → Privacy & Security → Open Anyway.
+- **Windows**: More info → Run anyway.
+
+It does not update itself either: a newer beta is downloaded and installed over the old one."""
 
 
 def gh(*args: str | Path) -> None:
@@ -96,7 +110,7 @@ def publish(tag: str, files: Path) -> None:
     # `--latest=false`: the repository's "latest" release is the agent's.
     if not exists(tag):
         kind = ["--prerelease"] if prerelease else []
-        title, notes = f"SellerClaw {number} for Mac, Windows and Linux", "Built from this tag."
+        title, notes = f"SellerClaw {number} for Mac, Windows and Linux", BETA if prerelease else STABLE
         gh("release", "create", tag, "--verify-tag", "--latest=false", *kind, "--title", title, "--notes", notes)
     upload(tag, *built)
 
@@ -113,21 +127,15 @@ def publish(tag: str, files: Path) -> None:
         upload(channel, *named)
     if manifest:
         upload(channel, manifest)
-        # Whoever has the beta goes on to the version that came out of it.
-        if not prerelease and exists("desktop-beta"):
-            upload("desktop-beta", manifest)
     packages = [file for file in built if file.suffix == ".deb"]
-    # The package names this repository, and while it is not there `apt update` fails on the whole computer.
-    # So the betas before the first stable version fill it.
-    for_apt = not prerelease or not versions(prerelease=False)
-    if packages and for_apt and (LINUX / "sellerclaw.asc").is_file():
+    if packages and not prerelease and (LINUX / "sellerclaw.asc").is_file():
         publish_apt(packages[0], deb_version)
 
 
 def publish_apt(package: Path, deb_version: str) -> None:
     """Between the last two uploads apt sees a list that does not fit and keeps the old one."""
     with tempfile.TemporaryDirectory() as folder:
-        ours = Path(shutil.copy(package, Path(folder) / f"sellerclaw-desktop_{deb_version}_amd64.deb"))
+        ours = Path(shutil.copy(package, Path(folder) / f"sellerclaw_{deb_version}_amd64.deb"))
         subprocess.run([LINUX / "apt-repo.sh", folder], check=True)
         tag = rolling("desktop-apt")
         for file in (ours, Path(folder) / "Packages.gz", Path(folder) / "InRelease"):

@@ -72,14 +72,17 @@ def github(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GitHub:
 def built(tmp_path: Path, signed: Callable[..., str]) -> Build:
     """What the systems' builds of a version leave, in a folder of its own."""
 
-    def build(version: str, *, signed_systems: bool = True) -> Path:
+    def build(version: str, *, signed_systems: bool = True, unsigned_systems: bool = False) -> Path:
         folder = tmp_path / version
         folder.mkdir()
-        (folder / f"sellerclaw-desktop_{version.replace('-', '.')}_amd64.deb").write_bytes(b"package")
+        (folder / f"sellerclaw_{version.replace('-', '.')}_amd64.deb").write_bytes(b"package")
         if signed_systems:
             (folder / f"SellerClaw_{version}_universal.dmg").write_bytes(b"image")
             signed(folder, "SellerClaw.app.tar.gz", version)
             signed(folder, f"SellerClaw_{version}_x64-setup.exe", version)
+        if unsigned_systems:
+            (folder / f"SellerClaw_{version}_universal.dmg").write_bytes(b"image")
+            (folder / f"SellerClaw_{version}_x64-setup.exe").write_bytes(b"program")
         return folder
 
     return build
@@ -90,7 +93,7 @@ def test_a_list_goes_out_after_the_files_it_names(github: GitHub, built: Build) 
 
     assert github.uploads() == [
         "desktop-v0.2.0: SellerClaw.app.tar.gz SellerClaw.app.tar.gz.sig SellerClaw_0.2.0_universal.dmg "
-        "SellerClaw_0.2.0_x64-setup.exe SellerClaw_0.2.0_x64-setup.exe.sig sellerclaw-desktop_0.2.0_amd64.deb",
+        "SellerClaw_0.2.0_x64-setup.exe SellerClaw_0.2.0_x64-setup.exe.sig sellerclaw_0.2.0_amd64.deb",
         "desktop-latest: SellerClaw.dmg SellerClaw-Setup.exe SellerClaw.deb",
         "desktop-latest: latest.json",
     ]
@@ -104,20 +107,37 @@ def test_a_beta_never_reaches_the_stable_addresses(github: GitHub, built: Build)
     assert github.releases["desktop-v0.3.0-beta.1"]["prerelease"] is True
 
 
-def test_the_stable_version_ends_the_beta(github: GitHub, built: Build) -> None:
+def test_an_unsigned_beta_is_downloaded_and_never_an_update(github: GitHub, built: Build) -> None:
+    publish.publish("desktop-v0.3.0-beta.1", built("0.3.0-beta.1", signed_systems=False, unsigned_systems=True))
+
+    assert github.uploads() == [
+        "desktop-v0.3.0-beta.1: SellerClaw_0.3.0-beta.1_universal.dmg SellerClaw_0.3.0-beta.1_x64-setup.exe "
+        "sellerclaw_0.3.0.beta.1_amd64.deb",
+        "desktop-beta: SellerClaw.dmg SellerClaw-Setup.exe SellerClaw.deb",
+    ]
+
+
+def test_an_unsigned_stable_version_stops_the_release(github: GitHub, built: Build) -> None:
+    with pytest.raises(FileNotFoundError):
+        publish.publish("desktop-v0.3.0", built("0.3.0", signed_systems=False, unsigned_systems=True))
+
+    assert github.releases == {}
+
+
+def test_a_beta_never_updates_to_the_program_of_the_other_cloud(github: GitHub, built: Build) -> None:
     publish.publish("desktop-v0.3.0-beta.1", built("0.3.0-beta.1"))
     github.uploads()
 
     publish.publish("desktop-v0.3.0", built("0.3.0"))
 
-    assert github.uploads()[-2:] == ["desktop-latest: latest.json", "desktop-beta: latest.json"]
+    assert {line.split(":")[0] for line in github.uploads()} == {"desktop-v0.3.0", "desktop-latest"}
 
 
 def test_linux_alone_has_no_list_of_updates(github: GitHub, built: Build) -> None:
     publish.publish("desktop-v0.2.0", built("0.2.0", signed_systems=False))
 
     assert github.uploads() == [
-        "desktop-v0.2.0: sellerclaw-desktop_0.2.0_amd64.deb",
+        "desktop-v0.2.0: sellerclaw_0.2.0_amd64.deb",
         "desktop-latest: SellerClaw.deb",
     ]
 
@@ -158,24 +178,17 @@ def test_the_apt_repository_comes_last_and_in_its_order(github: GitHub, built: B
     publish.publish("desktop-v0.2.0", built("0.2.0"))
 
     assert github.uploads()[-3:] == [
-        "desktop-apt: sellerclaw-desktop_0.2.0_amd64.deb",
+        "desktop-apt: sellerclaw_0.2.0_amd64.deb",
         "desktop-apt: Packages.gz",
         "desktop-apt: InRelease",
     ]
 
 
 @pytest.mark.usefixtures("apt_key")
-def test_betas_fill_the_apt_repository_until_a_stable_version_is_out(github: GitHub, built: Build) -> None:
-    """The package of a beta names the repository, and apt fails on one that is not there."""
+def test_the_apt_repository_holds_no_beta(github: GitHub, built: Build) -> None:
+    publish.publish("desktop-v0.2.0-beta.1", built("0.2.0-beta.1"))
 
-    def package(version: str) -> str:
-        publish.publish(f"desktop-v{version}", built(version))
-        return next((line for line in github.uploads() if line.startswith("desktop-apt: s")), "")
-
-    assert package("0.2.0-beta.1") == "desktop-apt: sellerclaw-desktop_0.2.0~beta.1_amd64.deb"
-    assert package("0.2.0-beta.2") == "desktop-apt: sellerclaw-desktop_0.2.0~beta.2_amd64.deb"
-    assert package("0.2.0") == "desktop-apt: sellerclaw-desktop_0.2.0_amd64.deb"
-    assert package("0.3.0-beta.1") == ""
+    assert "desktop-apt" not in github.releases
 
 
 def test_nothing_is_not_a_release(github: GitHub, tmp_path: Path) -> None:

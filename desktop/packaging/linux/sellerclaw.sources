@@ -1,4 +1,4 @@
-# Updates of the SellerClaw program. Comes and goes with the package sellerclaw-desktop.
+# Updates of the SellerClaw program. Comes and goes with the package sellerclaw.
 Types: deb
 URIs: https://github.com/sellerai-com/sellerclaw-agent/releases/download/desktop-apt/
 Suites: ./

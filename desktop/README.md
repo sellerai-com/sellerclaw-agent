@@ -68,7 +68,8 @@ SELLERCLAW_ENV=staging cargo run -p sellerclaw-desktop       # `local`: the stac
 
 | Variable | Meaning |
 |---|---|
-| `SELLERCLAW_ENV` | `staging`, `local`, otherwise production: the cloud and the agent's image |
+| `SELLERCLAW_ENV` | `production`, `staging`, `local`: the cloud and the agent's image, when it is another than the build's |
+| `SELLERCLAW_BUILD_ENV` | the same, for the build: what the program is made for. A beta is made for staging, anything that says nothing for production |
 | `SELLERCLAW_API_URL`, `SELLERCLAW_WEB_URL` | another cloud |
 | `SELLERCLAW_AGENT_API_URL` | the same cloud as the agent reaches it from its container |
 | `SELLERCLAW_IMAGE` | another agent |

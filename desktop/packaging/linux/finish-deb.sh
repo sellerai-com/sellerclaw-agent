@@ -5,6 +5,9 @@
 #
 # VERSION as Debian sorts it (`packaging/version.py`): Tauri writes 0.2.0-beta.1, which dpkg takes for
 # newer than 0.2.0.
+#
+# Ubuntu's App Center shows the package's name as the title and `description.md` below the button; its grey
+# icon, "Unknown publisher" and the warning are the same for every downloaded file.
 
 set -euo pipefail
 
@@ -13,13 +16,23 @@ in="$1" out="$2" version="$3" source="$4"
 folder="$(mktemp -d)"
 trap 'rm -rf "$folder"' EXIT
 dpkg-deb --raw-extract "$in" "$folder"
-sed -i "s/^Version: .*/Version: $version/" "$folder/DEBIAN/control"
+control="$folder/DEBIAN/control"
+# Tauri names the package after the program's file.
+sed -i -e "s/^Version: .*/Version: $version/" -e 's/^Package: .*/Package: sellerclaw/' "$control"
+# Everything after the summary is ours. One more space keeps a line of a list on its own, a dot is an empty line.
+summary="$(grep '^Description: ' "$control")"
+sed -i '/^Description: /,$d' "$control"
+{
+  echo "$summary"
+  sed -e 's/^$/./' -e 's/^\(-\|[0-9]*\.\) / &/' -e 's/^/ /' "$(dirname "$0")/description.md"
+} >>"$control"
 dpkg-deb --build --root-owner-group -Zxz "$folder" "$out" >/dev/null
 
 field() { dpkg-deb --field "$out" "$1"; }
 fail() { echo "$out: $1" >&2; exit 1; }
 
-[ "$(field Package)" = sellerclaw-desktop ] || fail "the package is called $(field Package)"
+[ "$(field Package)" = sellerclaw ] || fail "the package is called $(field Package)"
+[[ "$(field Description)" == *"$(tail -n 1 "$(dirname "$0")/description.md")" ]] || fail "it says $(field Description)"
 [ "$(field Version)" = "$version" ] || fail "the version is $(field Version)"
 [[ "$(field Depends)" == *podman* && "$(field Depends)" == *libwebkit2gtk-4.1-0* ]] || fail "it needs $(field Depends)"
 

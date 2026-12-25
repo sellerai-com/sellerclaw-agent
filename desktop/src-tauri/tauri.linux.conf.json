@@ -2,7 +2,6 @@
   "productName": "sellerclaw-desktop",
   "bundle": {
     "targets": ["deb"],
-    "longDescription": "Installs the agent, keeps it running in the background and up to date, without a terminal.",
     "linux": {
       "deb": {
         "section": "utils",
