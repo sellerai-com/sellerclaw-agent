@@ -108,6 +108,9 @@ function live(view, t) {
   return `<button type="button" class="pill ${kind}"${press('details')}>${mark}<span>${text}</span><b>${t('btn.details')}</b>${GO}</button>`
 }
 
+/** Telegram does not accept the bot's token: waiting does not help, a new one does. */
+const refused = ({ channel, connected, reason }) => channel === 'telegram' && !connected && reason === 'bot_token'
+
 const failure = (kind) => kind === 'failed' || kind.endsWith('_failed')
 /** A line of the history, or nothing for what only a newer agent can tell. */
 function happened(event, t, clock) {
@@ -120,7 +123,7 @@ function happened(event, t, clock) {
   const key = {
     started: '', stopped: '', failed: '', offline: '', online: '', chat_failed: '', updated: version ? '' : null,
     chat: took, messenger: channel ? took : null,
-    messenger_failed: channel ? '' : null, messenger_down: channel ? '' : null, messenger_up: channel ? '' : null, messenger_unlinked: channel ? '' : null,
+    messenger_failed: channel ? '' : null, messenger_down: channel ? (refused(event) ? '_token' : '') : null, messenger_up: channel ? '' : null, messenger_unlinked: channel ? '' : null,
     task: name ? took : '_unnamed', task_failed: name ? '' : '_unnamed',
     waiting: channel ? '' : '_other',
     plan: plan ? '' : '_credits', limit: plan ? '' : null, limit_over: plan ? '' : null, plan_signed_out: plan ? '' : null,
@@ -187,8 +190,12 @@ function facts(view, t, size, clock) {
   const seen = PLANS[view.plan] ? details?.plan?.limits_observed_at : details?.credits?.observed_at
   if (limited.length && clock.known(seen)) lines.push(`<dd class="seen">${t('details.seen', { moment: clock.moment(seen) })}</dd>`)
   if (details?.next_task && clock.known(details.next_task.at)) add(t('details.next'), t('details.next_value', { when: clock.when(details.next_task.at, t), name: details.next_task.name }))
-  for (const { channel, connected } of details?.messengers ?? [])
-    if (CHATS[channel]) add(CHATS[channel], t(`details.${connected ? 'connected' : 'unavailable'}`), { bad: !connected })
+  for (const its of details?.messengers ?? []) {
+    if (!CHATS[its.channel]) continue
+    const state = its.connected ? 'connected' : refused(its) ? 'token_refused' : 'unavailable'
+    add(CHATS[its.channel], t(`details.${state}`), { bad: !its.connected, button: refused(its) ? btn(t('btn.fix'), 'open_messengers', 'small') : '' })
+    if (refused(its)) lines.push(`<dd class="seen help">${t('details.token_help')}</dd>`)
+  }
   if (clock.known(details?.up_since)) add(t('details.up'), t('details.since', { moment: clock.moment(details.up_since) }))
   const newer = view.needs_bytes ? t('newer.no_space', { size: size(view.needs_bytes, 'ceil') }) : NEWER.includes(view.newer) ? t(`newer.${view.newer}`) : ''
   const version = [details?.version ? esc(details.version) : '', newer].filter(Boolean).join(', ')

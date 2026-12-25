@@ -254,6 +254,8 @@ pub struct Event {
     pub seconds: Option<f64>,
     pub until: Option<String>,
     pub version: Option<String>,
+    /// Of a messenger that is down, see `Messenger`.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +290,8 @@ pub enum Happening {
 pub struct Messenger {
     pub channel: String,
     pub connected: bool,
+    /// `bot_token`: Telegram does not accept it, and only the owner can bring a new one.
+    pub reason: Option<String>,
 }
 
 /// How much of the owner's plan is used up.
@@ -375,6 +379,8 @@ pub enum Action {
     StayInCloud,
     UseCloud,
     Chat,
+    /// Open the settings of the messengers on the site.
+    OpenMessengers,
     Start,
     Stop,
     SetAutostart {

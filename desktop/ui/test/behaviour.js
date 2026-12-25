@@ -231,6 +231,15 @@ const checks = {
     return page
   },
 
+  async 'a refused bot token leads to the settings and locks nothing'() {
+    const page = await open({ screen: 'details_token' })
+    await settle(page)
+    await button(page, 'Fix').click()
+    assert.equal(await page.locator('[aria-busy]').count(), 0, 'nothing is locked')
+    assert.deepEqual((await sent(page)).map((call) => call[1].action), ['open_messengers'])
+    return page
+  },
+
   async 'the code is copied and the page opened by one press'() {
     const page = await open({ screen: 'chatgpt' })
     await settle(page)

@@ -957,6 +957,15 @@ async fn a_newer_version_comes_when_the_owner_asks_and_the_agent_has_finished() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_details_lead_to_the_settings_of_the_messengers() {
+    let run = Run::at_details(World::default()).await;
+    run.press(Action::OpenMessengers);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(run.did("open https://app.example/team?setup=channels"));
+    sees!(run, Screen::Details { .. });
+}
+
+#[tokio::test(start_paused = true)]
 async fn nothing_is_updated_when_nothing_newer_is_here() {
     let run = Run::at_details(World::default()).await;
     sees!(run, Screen::Details { newer: Newer::Latest, .. });

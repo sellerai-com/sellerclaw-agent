@@ -4,7 +4,7 @@ import { draw, spoken } from './screens.js'
 
 const LANGS = ['en', 'de', 'es', 'fr', 'pt', 'ru', 'zh']
 /** These leave the screen as it is; after any other press the program is about to show a new one. */
-const STAYS = ['open_page', 'chat', 'set_autostart', 'set_keep_awake', 'update_agent', 'save_log', 'tell']
+const STAYS = ['open_page', 'chat', 'open_messengers', 'set_autostart', 'set_keep_awake', 'update_agent', 'save_log', 'tell']
 /** The second half of a double click must not press what has just appeared under the pointer. */
 const DEAF_MS = 400
 /** A press can change nothing: Windows refused to restart, there is still no connection. Then the

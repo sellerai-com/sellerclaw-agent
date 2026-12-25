@@ -10,7 +10,7 @@ const AT = (daysAgo, time) => {
   return day.toISOString()
 }
 const AHEAD = (hours) => new Date(Date.now() + hours * 36e5).toISOString()
-const EVENT = { name: null, channel: null, provider: null, seconds: null, until: null, version: null }
+const EVENT = { name: null, channel: null, provider: null, seconds: null, until: null, version: null, reason: null }
 const event = (at, kind, about) => ({ at, kind, ...EVENT, ...about })
 /** A quiet morning of a working agent, and one of everything that can happen. */
 const FIVE_HOURS = { window: '5h', used_percent: 40, reset_at: AHEAD(3) }
@@ -112,6 +112,7 @@ export const SAMPLES = {
   details_credits_out: { ...LOOK, plan: 'credits', details: { ...DETAILS, plan: null, credits: { left: 0, renews_at: null } } },
   details_limit: { ...LOOK, plan: 'claude', doing: { ...NOW, kind: 'limit', since: null }, details: { ...DETAILS, events: [], plan: { state: 'limit_reached', windows: [], resumes_at: null } }, said: 'sent' },
   details_waiting: { ...LOOK, doing: { ...NOW, kind: 'waiting', channel: 'whatsapp' }, details: { ...DETAILS, messengers: [{ channel: 'whatsapp', connected: false }], plan: { state: 'connected', windows: [{ window: '5h', used_percent: 9, reset_at: null }], resumes_at: null }, next_task: null }, said: 'not_sent' },
+  details_token: { ...LOOK, details: { ...DETAILS, events: [event(AT(0, '12:05'), 'messenger_down', { channel: 'telegram', reason: 'bot_token' }), ...DETAILS.events], messengers: [{ channel: 'whatsapp', connected: true, reason: null }, { channel: 'telegram', connected: false, reason: 'bot_token' }] } },
   details_waiting_other: { ...LOOK, doing: { ...NOW, kind: 'waiting' }, newer: 'unknown', needs_bytes: 6 * GB },
   details_signed_out: { ...LOOK, plan_signed_out: true, details: { ...DETAILS, events: EVERYTHING } },
   details_offline: { ...LOOK, online: false, details: { ...DETAILS, events: EVERYTHING, messengers: [] } },

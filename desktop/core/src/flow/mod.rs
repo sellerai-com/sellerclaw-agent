@@ -274,6 +274,7 @@ impl Flow {
                     self.refresh_switches();
                 }
                 Action::Chat => self.open("/"),
+                Action::OpenMessengers => self.open("/team?setup=channels"),
                 other => return Ok(other),
             }
         }

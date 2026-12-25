@@ -174,6 +174,19 @@ test('what is not known has no line', () => {
   assert.deepEqual(labels(bare), ['SellerClaw', 'Paid with'])
 })
 
+test('a refused bot token is named, with the way out; any other loss is not', () => {
+  const of = (...messengers) => draw({ ...SAMPLES.details, details: { ...SAMPLES.details.details, events: [], messengers } }, TEXTS.en)
+  const refused = { channel: 'telegram', connected: false, reason: 'bot_token' }
+  assert.match(of(refused), /<dt>Telegram<\/dt><dd class="warn"><span>bot token refused<\/span><button[^>]*open_messengers[^>]*>Fix<\/button><\/dd><dd class="seen help">Disconnect Telegram and connect/)
+  for (const other of [{ ...refused, reason: null }, { ...refused, reason: 'something_new' }, { ...refused, channel: 'whatsapp' }]) {
+    assert.match(of(other), /<dd class="warn"><span>unavailable<\/span><\/dd>/)
+    assert.doesNotMatch(of(other), /open_messengers|bot token/)
+  }
+  assert.doesNotMatch(of({ ...refused, connected: true }), /open_messengers|bot token/)
+  const told = (reason) => past({ ...SAMPLES.details, details: { ...SAMPLES.details.details, events: [{ at: new Date().toISOString(), kind: 'messenger_down', channel: 'telegram', reason }] } })[1]
+  assert.deepEqual(['bot_token', null, undefined].map(told), ['Telegram does not accept the bot token', 'Telegram is unavailable', 'Telegram is unavailable'])
+})
+
 test('every limit has its own line: two of a plan, only the weekly one, or credits', () => {
   const now = new Date(2026, 11, 25, 14).getTime()
   const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString()

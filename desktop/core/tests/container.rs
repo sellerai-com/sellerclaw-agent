@@ -700,7 +700,10 @@ async fn the_agent_tells_what_it_is_doing_and_an_older_one_does_not() {
             { "at": "2026-12-25T07:00:00+00:00", "kind": "chat", "seconds": 26 },
             { "at": "2026-12-25T06:59:00+00:00", "kind": "something_new", "of": "a newer agent" },
         ],
-        "messengers": [{ "channel": "whatsapp", "connected": true }],
+        "messengers": [
+            { "channel": "whatsapp", "connected": true },
+            { "channel": "telegram", "connected": false, "reason": "bot_token" },
+        ],
         "plan": {
             "provider": "chatgpt", "state": "ok",
             "windows": [{ "window": "5h", "used_percent": 9, "reset_at": null }],
@@ -717,6 +720,8 @@ async fn the_agent_tells_what_it_is_doing_and_an_older_one_does_not() {
     let kinds: Vec<_> = details.events.iter().map(|event| event.kind).collect();
     assert_eq!(kinds, [Happening::Chat, Happening::Unknown]);
     assert_eq!(details.events[0].seconds, Some(26.0));
+    let reasons: Vec<_> = details.messengers.iter().map(|its| its.reason.as_deref()).collect();
+    assert_eq!(reasons, [None, Some("bot_token")]);
     assert_eq!(details.next_task.unwrap().name, "Evening report");
     assert_eq!(details.credits.unwrap().left, 6562.6884);
     let observed = details.plan.unwrap().limits_observed_at;

@@ -103,6 +103,7 @@ button.pill:hover b{text-decoration:underline;text-underline-offset:3px}
 .facts dd span{min-width:0;overflow-wrap:anywhere}
 .facts dd.warn{color:var(--warn)}
 .facts dd.seen{grid-column:2;margin-top:-4px;font-size:13px;color:var(--ink3)}
+.facts dd.help{grid-column:1/-1;margin:0 0 4px}
 button.small{min-height:28px;padding:3px 12px;font-size:13px;flex:none}
 main>.past{flex:1 1 0;min-height:96px;display:flex;flex-direction:column}
 .past>.note,.past>.spin{margin:auto;text-align:center}
