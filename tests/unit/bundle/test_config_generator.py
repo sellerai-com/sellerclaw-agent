@@ -971,6 +971,18 @@ def test_generate_openclaw_config_suppresses_tool_error_warnings(
     assert "suppressToolErrors" not in messages
 
 
+def test_generate_openclaw_config_keeps_provider_error_text_out_of_replies(
+    make_assembled_agent: Callable[..., AssembledAgentConfig],
+) -> None:
+    """A failed model call reaches the chat without the provider's own error text.
+
+    OpenClaw appends it by default, and the chat plugin takes a "502 Bad Gateway" inside a reply
+    for a dropped connection: it closes the reply empty and keeps resuming before it shows an error.
+    """
+    messages = json.loads(_generate(_supervisor_only(make_assembled_agent)))["messages"]
+    assert messages["providerErrorDetails"] == {"direct": False, "history": False}
+
+
 def test_generate_openclaw_config_web_search_enabled_requires_auth_token(
     make_assembled_agent: Callable[..., AssembledAgentConfig],
 ) -> None:

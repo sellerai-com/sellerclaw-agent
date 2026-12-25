@@ -23,7 +23,7 @@
 # generated-media direct fallback, merged 2026-05-22), use the from-source
 # workflow above.
 ARG OPENCLAW_REPO=ghcr.io/openclaw/openclaw
-ARG OPENCLAW_TAG=2026.12.17
+ARG OPENCLAW_TAG=2026.12.20
 FROM ${OPENCLAW_REPO}:${OPENCLAW_TAG} AS base
 
 ENV OPENCLAW_PORT=7788
@@ -92,7 +92,7 @@ RUN apt-get update \
 # own /app/node_modules. Keep this ARG in lockstep with that version anyway, so both speak the same
 # protocol to the one Chrome — when OPENCLAW_TAG moves:
 #   docker run --rm --entrypoint sh ghcr.io/openclaw/openclaw:$OPENCLAW_TAG -c 'grep playwright-core /app/package.json'
-# (openclaw 2026.12.17 pins playwright-core 1.64.1 exactly. The browser is the Chrome/Chromium the apt
+# (openclaw 2026.12.20 pins playwright-core 1.64.1 exactly. The browser is the Chrome/Chromium the apt
 # step above installs — hence PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD.)
 # Unpinned before: `npm install -g playwright` took whatever npm called latest at build time, so the
 # shipped version changed silently the first time the layer cache missed — a rebuild today would jump
@@ -225,7 +225,7 @@ RUN cd /app/dist/extensions && \
 
 # Deep Research's model calls run at low reasoning.
 # Its portable engine calls runtime.llm.complete without `reasoning`
-# (extensions/deep-research/src/portable-tool.ts, still so upstream as of 2026.12.17), so every call
+# (extensions/deep-research/src/portable-tool.ts, still so upstream as of 2026.12.20), so every call
 # runs at the model's default thinking. Reasoning models never answer in time that way: Kimi K3.1 Pro
 # (the customers' default) needed 64 s for a plan step, and GLM-5.3 spent all 4,096 output tokens on
 # reasoning and returned no answer, so every research came back empty ("The model did not produce a
@@ -247,6 +247,23 @@ RUN target="$(grep -l 'You are an evidence extraction function' /app/dist/*.mjs)
         -e 's/maxTokens:4096,systemPrompt:`You are an evidence extraction function\./maxTokens:4096,reasoning:`low`,systemPrompt:`You are an evidence extraction function./' \
         "$target" && \
     [ "$(grep -o 'maxTokens:4096,reasoning:`low`,systemPrompt:`You are an evidence extraction function' "$target" | wc -l)" = 1 ] || { echo "FATAL: Deep Research's model call changed upstream — revisit its patch in runtime/Dockerfile" >&2; exit 1; } && \
+    node --check "$target"
+
+# OpenClaw's background reviews of scheduled tasks are off.
+# Since 2026.12.18 the engine starts a hidden model run after a task's fifth successful run (at most
+# one a day per agent) to suggest a better version of the task. It spends the owner's credits, may run
+# commands under the task's own rights with only the prompt telling it to just read, and leaves its
+# suggestion in OpenClaw's own Control UI, which our owners never see. No setting turns it off (checked
+# in 2026.12.20, 2026.12.21-beta.3 and upstream main, 25.12.2026). The patch makes the function that
+# starts a review leave at once, the way it already does while another review of the agent is running;
+# the tasks themselves run before it and are not touched.
+# The checks fail the build when upstream changes the function; drop the patch once a setting exists.
+RUN target="$(grep -lE 'function startCronRunReview\(' /app/dist/server-cron-*.mjs)" && \
+    [ "$(printf '%s\n' "$target" | grep -c .)" = 1 ] || { echo "FATAL: startCronRunReview is not in exactly one /app/dist/server-cron module — OpenClaw changed its automation reviews; revisit their patch in runtime/Dockerfile" >&2; exit 1; } && \
+    sed -i -E \
+        -e 's/function startCronRunReview\(([A-Za-z_$][A-Za-z0-9_$]*),[A-Za-z_$][A-Za-z0-9_$]*\)\{/&\1.release();return;/' \
+        "$target" && \
+    [ "$(grep -oE 'function startCronRunReview\([^)]*\)\{[A-Za-z_$][A-Za-z0-9_$]*\.release\(\);return;' "$target" | wc -l)" = 1 ] || { echo "FATAL: startCronRunReview changed upstream — revisit the automation review patch in runtime/Dockerfile" >&2; exit 1; } && \
     node --check "$target"
 
 

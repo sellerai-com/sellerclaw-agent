@@ -668,6 +668,14 @@ def generate_openclaw_config(
         "messages": {
             "visibleReplies": "automatic",
             "queue": {"mode": "steer"},
+            # Since 2026.12.18 a failed model call ends its message with the provider's own
+            # ``Error details: … 502 Bad Gateway`` line. The chat plugin takes that for a dropped
+            # connection (``TRANSPORT_FAILURE_PATTERNS`` in ``run-outcome.ts``): it closes the reply
+            # empty and resumes up to twice, where one re-ask and then the error note are due.
+            # ``direct`` is the live reply, ``history`` its saved copy. ``group`` is off by default;
+            # ``cronWebhooks`` stays on, as it only feeds ``failureAlert`` below, our error sink.
+            # An engine older than 2026.12.18 rejects the whole config over this key.
+            "providerErrorDetails": {"direct": False, "history": False},
             # ``suppressToolErrors`` used to sit here, keeping OpenClaw's synthesized
             # "⚠️ <Tool> failed: …" notice out of the chat: it arrived on the final road after the
             # agent's own reply had streamed as preview blocks, and committing it dropped that
