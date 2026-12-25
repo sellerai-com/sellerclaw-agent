@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { SAMPLES } from '../samples.js'
+import { OWN, SAMPLES } from '../samples.js'
 import { SCREENS, draw, spoken } from '../screens.js'
 
 const here = (path) => new URL(path, import.meta.url)
@@ -37,7 +37,7 @@ function variants(name) {
   )
 }
 
-const everyView = Object.entries(SAMPLES).flatMap(([name, view]) =>
+const everyView = Object.entries({ ...SAMPLES, ...OWN }).flatMap(([name, view]) =>
   SYSTEMS.map((os) => ({ name: `${name} on ${os}`, view: { os, version: '1.0.0', ...view } })),
 )
 
@@ -56,14 +56,20 @@ test('every value a screen can carry has a sample', () => {
   assert.deepEqual([...shown('report', 'failed')].sort(), Object.keys(variants('ReportState')).sort())
   assert.deepEqual([...shown('phase', 'installing')].sort(), Object.keys(variants('Phase')).sort())
   assert.deepEqual([...shown('plan', 'home')].sort(), Object.keys(variants('Plan')).sort())
-  for (const [field, screen] of [['plan_signed_out', 'home'], ['plan_signed_out', 'brain'], ['removal', 'failed']])
+  assert.deepEqual([...shown('newer', 'details')].sort(), Object.keys(variants('Newer')).sort())
+  assert.deepEqual([...shown('said', 'details')].sort(), Object.keys(variants('Said')).sort())
+  for (const screen of ['home', 'details'])
+    assert.deepEqual([...shown('doing', screen)].map((doing) => doing?.kind).filter((kind, i, all) => kind && all.indexOf(kind) === i).sort(), Object.keys(variants('Busy')).sort(), screen)
+  const events = [...shown('details', 'details')].flatMap((details) => details?.events ?? [])
+  assert.deepEqual([...new Set(events.map(({ kind }) => kind))].sort(), Object.keys(variants('Happening')).sort())
+  for (const [field, screen] of [['online', 'details'], ['old', 'details'], ['plan_signed_out', 'details'], ['plan_signed_out', 'home'], ['plan_signed_out', 'brain'], ['removal', 'failed']])
     assert.equal(shown(field, screen).size, 2, `${screen} ${field}`)
 })
 
 test('every button sends an action the program knows', () => {
   const actions = variants('Action')
   const plans = Object.keys(variants('Plan'))
-  const types = { on: 'boolean', plan: 'string' }
+  const types = { on: 'boolean', plan: 'string', text: 'string' }
   const sent = new Set()
   for (const { name, view } of everyView) {
     const html = draw(view, TEXTS.en)
@@ -141,6 +147,80 @@ function buttons(view) {
   )
 }
 
+/** The lines of the history, oldest last, without its times. */
+const past = (view, now) => [...draw({ os: 'mac', version: '1', ...view }, TEXTS.en, 'en-GB', now).matchAll(/<li[^>]*>(?:<time>[^<]*<\/time><span>)?(.*?)(?:<\/span>)?<\/li>/g)].map((line) => line[1])
+
+test('the history has a heading for every day, and nothing it has no words for', () => {
+  const at = (day, hour) => new Date(2026, 11, day, hour).toISOString()
+  const events = [
+    { at: at(25, 0), kind: 'started' },
+    { at: at(24, 23), kind: 'stopped' },
+    { at: at(24, 22), kind: 'dreamed', name: 'of a newer agent' },
+    { at: 'yesterday', kind: 'started' },
+    { at: at(3, 9), kind: 'chat', seconds: 26 },
+    { at: at(3, 8), kind: 'messenger', channel: 'carrier pigeon' },
+  ]
+  const view = { ...SAMPLES.details, details: { ...SAMPLES.details.details, events } }
+  assert.deepEqual(past(view, new Date(2026, 11, 25, 1).getTime()), ['Today', 'Started', 'Yesterday', 'Stopped', '3 December', 'Worked in the chat for 26\u00a0secs'])
+  assert.deepEqual(past({ ...view, details: { ...view.details, events: events.slice(2, 4) } }), [])
+  assert.match(draw({ ...view, details: { ...view.details, events: [] } }, TEXTS.en), /Nothing has happened yet/)
+})
+
+test('what is not known has no line', () => {
+  const labels = (view) => [...draw(view, TEXTS.en).matchAll(/<dt>(.*?)<\/dt>/g)].map((found) => found[1])
+  assert.deepEqual(labels(SAMPLES.details), ['SellerClaw', 'Paid with', '5-hour limit', 'Weekly limit', 'Next task', 'WhatsApp', 'Running', 'Agent version'])
+  assert.deepEqual(labels(SAMPLES.details_opening), ['SellerClaw', 'Paid with'])
+  const bare = { ...SAMPLES.details, details: { version: null, up_since: null, events: [], messengers: [{ channel: 'fax', connected: true }], plan: { state: 'ok', windows: [] }, next_task: { name: 'x', at: 'soon' } }, newer: 'unknown' }
+  assert.deepEqual(labels(bare), ['SellerClaw', 'Paid with'])
+})
+
+test('every limit has its own line: two of a plan, only the weekly one, or credits', () => {
+  const now = new Date(2026, 11, 25, 14).getTime()
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString()
+  const said = (plan, about, more) =>
+    [...draw({ ...SAMPLES.details, plan, details: { ...SAMPLES.details.details, plan: null, credits: null, ...about }, ...more }, TEXTS.en, 'en', now).matchAll(/<dt>(.*?)<\/dt><dd( class="warn")?><span>(.*?)<\/span>/g)]
+      .filter(([, label]) => /limit|Credits/.test(label))
+      .map(([, label, bad, value]) => `${label}: ${value}${bad ? ' !' : ''}`)
+  const five = { window: '5h', used_percent: 40, reset_at: at(25, 17, 22) }
+  const week = { window: 'week', used_percent: 12, reset_at: at(28, 9) }
+  const plan = (windows, state = 'connected', resumes_at = null) => ({ plan: { state, windows, resumes_at } })
+  const usual = said('chatgpt', plan([week, five]))
+  assert.equal(usual.length, 2)
+  assert.match(usual[0], /^5-hour limit: 40% used, resets at 05:22/)
+  assert.match(usual[1], /^Weekly limit: 12% used, resets on Dec 28$/)
+  assert.deepEqual(said('claude', plan([{ ...week, reset_at: null }])), ['Weekly limit: 12% used'])
+  // Reset since the plan last told: nothing of it is used.
+  assert.deepEqual(said('claude', plan([{ ...five, reset_at: at(25, 9) }])), ['5-hour limit: 0% used'])
+  const out = said('claude', plan([{ ...five, used_percent: 100 }, week], 'limit_reached', five.reset_at))
+  assert.match(out[0], /^5-hour limit: used up, resets at 05:22.* !$/)
+  assert.match(out[1], /^Weekly limit: 12% used/)
+  const seen = (view) => draw({ ...SAMPLES.details, ...view }, TEXTS.en, 'en', now).match(/<dd class="seen">(.*?)<\/dd>/)?.[1]
+  const old = { ...plan([week]).plan, limits_observed_at: at(24, 18, 5) }
+  assert.match(seen({ plan: 'claude', details: { plan: old } }), /^as of Dec 24, 06:05/)
+  assert.equal(seen({ plan: 'claude', details: { plan: { ...old, windows: [] } } }), undefined)
+  assert.equal(seen({ plan: 'claude', details: plan([week]) }), undefined)
+  assert.match(seen({ plan: 'credits', details: { plan: old, credits: { left: 7, renews_at: null, observed_at: at(25, 13, 59) } } }), /^as of 01:59/)
+  const stands = { doing: { kind: 'limit', until: five.reset_at } }
+  assert.match(draw({ ...SAMPLES.details, ...stands }, TEXTS.en, 'en', now), /The ChatGPT limit is used up<.*goes on by itself at 05:22/s)
+  assert.match(draw({ ...SAMPLES.home, plan: 'claude', ...stands }, TEXTS.en, 'en', now), /class="pill warn".*Limit used up/)
+  assert.match(draw({ ...SAMPLES.home, plan: 'credits', ...stands }, TEXTS.en, 'en', now), /Free right now/)
+  // It stands still, and none of the limits it told of is full.
+  assert.deepEqual(said('claude', plan([], 'limit_reached')), ['Plan limit: used up !'])
+  assert.deepEqual(said('claude', plan([], 'limit_reached', at(25, 9))), [])
+  assert.deepEqual(said('claude', plan([week]), { plan_signed_out: true }), [])
+
+  assert.deepEqual(said('credits', { credits: { left: 6562.69, renews_at: at(28, 9) } }), ['Credits left: 6,562, renews on Dec 28'])
+  assert.deepEqual(said('credits', { credits: { left: 0.4, renews_at: null } }), ['Credits left: 0 !'])
+  assert.deepEqual(said('credits', plan([week])), [])
+  assert.deepEqual(said('chatgpt', { credits: { left: 5, renews_at: null } }), [])
+})
+
+test('a new version is offered only when it is here and has not been asked for', () => {
+  const offered = (view) => 'Update' in buttons({ ...SAMPLES.details, ...view })
+  assert.deepEqual(['unknown', 'checking', 'downloading', 'latest', 'ready', 'asked'].filter((newer) => offered({ newer })), ['ready'])
+  assert.ok(!offered({ newer: 'ready', needs_bytes: 6e9 }))
+})
+
 test('a plan that is signed out asks for its sign-in and does not look like work', () => {
   const home = draw({ os: 'mac', version: '1', ...SAMPLES.home_signed_out }, TEXTS.en)
   assert.match(home, /signed out of ChatGPT/)
@@ -188,6 +268,22 @@ test('a value never becomes markup', () => {
     { screen: 'home', plan: bad, plan_signed_out: bad, autostart: bad, keep_awake: false, updating: false },
     { screen: 'installing', phase: bad, done_bytes: bad, total_bytes: bad, percent: bad },
     { screen: 'failed', removal: bad, report: bad },
+    { ...SAMPLES.home, doing: { kind: bad, channel: bad, name: bad, since: bad } },
+    {
+      ...SAMPLES.details,
+      doing: { kind: 'task', name: bad, since: SAMPLES.details.details.up_since },
+      details: {
+        version: bad,
+        up_since: bad,
+        events: ['task', 'updated', 'messenger', 'plan', bad].map((kind) => ({ at: SAMPLES.details.details.up_since, kind, name: bad, version: bad, channel: bad, provider: bad, seconds: bad })),
+        messengers: [{ channel: bad, connected: bad }],
+        plan: { state: bad, windows: [{ window: bad, used_percent: bad, reset_at: bad }], resumes_at: bad },
+        next_task: { name: bad, at: SAMPLES.details.details.up_since },
+      },
+      newer: bad,
+      said: 'saved',
+      folder: bad,
+    },
   ]
   for (const view of views) assert.doesNotMatch(draw({ os: 'mac', version: bad, ...view }, TEXTS.en), /<img/, view.screen)
 })

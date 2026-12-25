@@ -17,8 +17,9 @@ use crate::config::{Config, MORE_DISK_BYTES};
 use crate::engine::{Check, Engine, EngineError};
 use crate::saved::{Holder, Saved, Store};
 use crate::system::System;
-use crate::view::{Action, Os, Phase, Plan, Screen, View};
+use crate::view::{Action, Doing, Os, Phase, Plan, Screen, View};
 
+mod details;
 mod everyday;
 mod leaving;
 mod plans;
@@ -143,6 +144,9 @@ struct Flow {
     /// The cloud knows about it.
     move_asked: bool,
     thinking: Thinking,
+    doing: Option<Doing>,
+    /// The owner looks at the details.
+    details: Option<details::Open>,
     update: everyday::Update,
     /// Something of the agent may run since this program began.
     awake: bool,
@@ -175,6 +179,8 @@ impl Flow {
             move_wanted: false,
             move_asked: false,
             thinking: Thinking::default(),
+            doing: None,
+            details: None,
             update: everyday::Update::default(),
             awake: false,
             failures: 0,
@@ -192,6 +198,10 @@ impl Flow {
         let mut step = Step::Look;
         loop {
             tracing::info!(?step, "step");
+            // They stay open while the program asks whether it may be replaced itself.
+            if !matches!(step, Step::Everyday | Step::MakeWay) {
+                self.details = None;
+            }
             step = match self.take(step).await {
                 Ok(next) => next,
                 Err(Quit) => break,

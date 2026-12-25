@@ -86,6 +86,44 @@ button[aria-busy=true]::before{content:"";display:inline-block;width:.9em;height
 .foot{display:flex;flex-wrap:wrap;gap:8px;padding-top:16px}
 .foot button{flex:1 1 auto;font-size:14px;padding:10px 12px}
 
+/* How the agent is, and the way to the details. */
+button.pill{min-height:32px;padding:5px 8px 5px 14px;margin-bottom:8px;line-height:1.25}
+button.pill b{font-weight:600;color:var(--ink);padding-left:10px;margin-left:2px;border-left:1px solid var(--line)}
+button.pill svg:last-child{width:16px;height:16px;margin-left:-6px;color:var(--ink)}
+button.pill:hover b{text-decoration:underline;text-underline-offset:3px}
+
+/* The details: only the history scrolls, the buttons stay where they are. */
+.top{display:flex;justify-content:space-between;align-items:center;margin:-12px 0 12px}
+.top .pill{margin:0}
+.top .link{display:inline-flex;align-items:center;gap:4px;margin:0 0 0 -10px;min-height:36px;font-size:14px;color:var(--ink2)}
+.top .link svg{width:18px;height:18px;transform:scaleX(-1)}
+.facts{display:grid;grid-template-columns:fit-content(150px) minmax(0,1fr);gap:4px 16px;align-items:baseline;margin:8px 0 0;padding:12px 0;border-block:1px solid var(--line);font-size:14px;line-height:1.4}
+.facts dt{color:var(--ink3)}
+.facts dd{margin:0;display:flex;gap:8px;justify-content:space-between;align-items:center;min-width:0}
+.facts dd span{min-width:0;overflow-wrap:anywhere}
+.facts dd.warn{color:var(--warn)}
+.facts dd.seen{grid-column:2;margin-top:-4px;font-size:13px;color:var(--ink3)}
+button.small{min-height:28px;padding:3px 12px;font-size:13px;flex:none}
+main>.past{flex:1 1 0;min-height:96px;display:flex;flex-direction:column}
+.past>.note,.past>.spin{margin:auto;text-align:center}
+.feed{list-style:none;margin:0;padding:8px 0 0;flex:1 1 0;min-height:0;overflow-y:auto;display:grid;grid-template-columns:max-content minmax(0,1fr);align-content:start;gap:6px 12px;font-size:14px;line-height:1.4;color:var(--ink2);scrollbar-width:thin;scrollbar-color:var(--metal) transparent}
+.feed li{display:contents}
+.feed li.day{display:block;grid-column:1/-1;font-weight:600;color:var(--ink)}
+.feed li.day:not(:first-child){margin-top:6px}
+.feed time{color:var(--ink3);font-variant-numeric:tabular-nums}
+.feed span{overflow-wrap:anywhere}
+.feed .warn span{color:var(--warn)}
+.feed:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.under{font-size:13px;line-height:1.4;color:var(--ink3);text-align:center;margin:8px 0 -12px;min-height:18px}
+.under.ok{color:var(--ok)}
+.tell{padding-top:4px}
+.tell label{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
+.tell textarea{display:block;width:100%;resize:none;font:inherit;line-height:1.4;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.tell textarea::placeholder{color:var(--ink3)}
+.tell textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tell .foot{padding-top:12px}
+.tell .under{margin-bottom:8px}
+
 /* The quiet last line. */
 .fine{display:flex;flex-wrap:wrap;gap:0 16px;justify-content:space-between;align-items:center;margin:8px 0 -16px;min-height:32px;font-size:13px;color:var(--ink3)}
 .fine:not(:has(button)){justify-content:center}

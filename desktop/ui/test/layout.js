@@ -4,7 +4,7 @@
 
 import { readdir } from 'node:fs/promises'
 
-import { ONLY_ON, SAMPLES } from '../samples.js'
+import { ONLY_ON, OWN, SAMPLES } from '../samples.js'
 import { openBrowser } from './browser.js'
 
 const SIZE = { width: 440, height: 640 }
@@ -23,7 +23,7 @@ function measure() {
   const box = main.getBoundingClientRect()
   const wrong = []
   if (document.documentElement.scrollWidth > innerWidth || main.scrollWidth > main.clientWidth) wrong.push('wider than the window')
-  for (const node of main.querySelectorAll('h2,p,button,small,b,li,span,em,.pill,.row,.code')) {
+  for (const node of main.querySelectorAll('h2,p,button,small,b,li,span,em,dt,dd,time,label,textarea,.pill,.row,.code')) {
     // The terminal keeps its own measures.
     if (node.closest('.xterm')) continue
     const at = node.getBoundingClientRect()
@@ -48,7 +48,7 @@ await Promise.all(
       const page = await browser.page({ lang, screen: 'looking' }, { viewport: SIZE, colorScheme }, errors)
       for (const size of [SIZE, LOW]) {
         await page.setViewportSize(size)
-        for (const [name, view] of Object.entries(SAMPLES))
+        for (const [name, view] of Object.entries({ ...SAMPLES, ...OWN }))
           for (const os of ONLY_ON[name] ? [ONLY_ON[name]] : ['linux', 'mac', 'win']) {
             await page.evaluate((next) => window.played.show(next), { ...view, os })
             await page.evaluate(() => document.fonts.ready)

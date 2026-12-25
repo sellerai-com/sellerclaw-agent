@@ -1,17 +1,18 @@
 //! What a screen means outside the window: in the tray, in a notification, for a window being closed
 //! and for an update. Texts are named by their keys in `ui/i18n`.
 
-use sellerclaw_desktop_core::view::{Os, ReportState, Screen};
+use sellerclaw_desktop_core::view::{Os, ReportState, Said, Screen};
 
 /// The first line of the menu in the tray.
 pub fn status(screen: &Screen) -> &'static str {
     match screen {
         Screen::Home { updating: true, .. } => "home.updating_title",
         // The agent waits until the owner signs in to the plan again.
-        Screen::Home { plan_signed_out: true, .. } | Screen::Brain { plan_signed_out: true, .. } => {
-            "tray.attention"
-        }
+        Screen::Home { plan_signed_out: true, .. }
+        | Screen::Brain { plan_signed_out: true, .. }
+        | Screen::Details { online: true, plan_signed_out: true, .. } => "tray.attention",
         Screen::Home { .. }
+        | Screen::Details { online: true, .. }
         | Screen::Found
         | Screen::Brain { .. }
         | Screen::Chatgpt { .. }
@@ -20,7 +21,9 @@ pub fn status(screen: &Screen) -> &'static str {
         Screen::Looking => "looking.wait",
         Screen::Welcome { .. } | Screen::Installing { .. } => "tray.setting_up",
         Screen::Moving => "moving.title",
-        Screen::Offline | Screen::NoInternet { .. } => "offline.title",
+        Screen::Offline | Screen::Details { online: false, .. } | Screen::NoInternet { .. } => {
+            "offline.title"
+        }
         Screen::Starting => "starting.title",
         Screen::Stopping => "stopping.title",
         Screen::Stopped => "tray.stopped",
@@ -61,7 +64,7 @@ pub enum Power {
 
 pub fn power(screen: &Screen) -> Option<Power> {
     match screen {
-        Screen::Home { updating: false, .. } | Screen::Offline => Some(Power::Stop),
+        Screen::Home { updating: false, .. } | Screen::Offline | Screen::Details { .. } => Some(Power::Stop),
         Screen::Stopped => Some(Power::Start),
         _ => None,
     }
@@ -75,6 +78,7 @@ pub fn here(screen: &Screen) -> Option<bool> {
         | Screen::Moving
         | Screen::Home { .. }
         | Screen::Offline
+        | Screen::Details { .. }
         | Screen::Starting
         | Screen::Stopped => Some(true),
         Screen::Welcome { .. } | Screen::Found | Screen::Removed => Some(false),
@@ -87,7 +91,9 @@ pub fn needs_owner(screen: &Screen) -> Option<&'static str> {
     Some(match screen {
         Screen::SignedOut => "notify.signed_out",
         Screen::Blocked { .. } => "notify.blocked",
-        Screen::Home { plan_signed_out: true, .. } => "notify.plan_signed_out",
+        Screen::Home { plan_signed_out: true, .. } | Screen::Details { plan_signed_out: true, .. } => {
+            "notify.plan_signed_out"
+        }
         Screen::Failed { removal: true, .. } => "notify.remove_failed",
         Screen::Failed { .. } => "notify.failed",
         Screen::Movefail => "notify.movefail",
@@ -121,6 +127,10 @@ pub fn at_rest(screen: &Screen) -> bool {
             | Screen::Elsewhere
             | Screen::SignedOut
             | Screen::Blocked { .. }
+            | Screen::Details {
+                said: Said::Nothing | Said::Saved | Said::NotSaved | Said::Sent | Said::NotSent,
+                ..
+            }
             | Screen::Failed { report: ReportState::None | ReportState::Sent | ReportState::NotSent, .. }
     )
 }
@@ -128,7 +138,7 @@ pub fn at_rest(screen: &Screen) -> bool {
 #[cfg(test)]
 mod tests {
     use sellerclaw_desktop_core::cloud::Block;
-    use sellerclaw_desktop_core::view::{Phase, Plan};
+    use sellerclaw_desktop_core::view::{Newer, Phase, Plan};
 
     use super::*;
 
@@ -139,6 +149,7 @@ mod tests {
         keep_awake: true,
         updating: false,
         needs_bytes: None,
+        doing: None,
     };
     const PLAN_SIGNED_OUT: Screen = Screen::Home {
         plan: Plan::Chatgpt,
@@ -147,6 +158,7 @@ mod tests {
         keep_awake: true,
         updating: false,
         needs_bytes: None,
+        doing: None,
     };
     const UPDATING: Screen = Screen::Home {
         plan: Plan::Credits,
@@ -155,6 +167,19 @@ mod tests {
         keep_awake: true,
         updating: true,
         needs_bytes: None,
+        doing: None,
+    };
+    const DETAILS: Screen = Screen::Details {
+        online: true,
+        plan: Plan::Credits,
+        plan_signed_out: false,
+        doing: None,
+        details: None,
+        old: false,
+        newer: Newer::Unknown,
+        needs_bytes: None,
+        said: Said::Nothing,
+        folder: None,
     };
     const INSTALLING: Screen =
         Screen::Installing { phase: Phase::Download, done_bytes: 1, total_bytes: 2, percent: 39 };
@@ -253,6 +278,33 @@ mod tests {
             [Screen::Account, Screen::Signin { code: None, cancel: false }, Screen::Standby, Screen::Web]
         {
             assert_eq!(here(&screen), None, "{screen:?}");
+        }
+    }
+
+    /// Whoever looks at the details looks at the same agent.
+    #[test]
+    fn the_details_mean_what_home_and_offline_mean() {
+        let details = |online, plan_signed_out, said| {
+            let mut screen = DETAILS;
+            let Screen::Details { online: on, plan_signed_out: out, said: last, .. } = &mut screen else {
+                unreachable!()
+            };
+            (*on, *out, *last) = (online, plan_signed_out, said);
+            screen
+        };
+        for (same, screen) in [
+            (HOME, details(true, false, Said::Nothing)),
+            (PLAN_SIGNED_OUT, details(true, true, Said::Sent)),
+            (Screen::Offline, details(false, false, Said::NotSaved)),
+        ] {
+            assert_eq!(status(&screen), status(&same));
+            assert_eq!(power(&screen), power(&same));
+            assert_eq!(here(&screen), here(&same));
+            assert_eq!(needs_owner(&screen), needs_owner(&same));
+            assert!(at_rest(&screen));
+        }
+        for said in [Said::Saving, Said::Sending] {
+            assert!(!at_rest(&details(true, false, said)));
         }
     }
 

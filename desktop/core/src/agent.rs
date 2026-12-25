@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 
 use crate::cloud::Account;
-use crate::view::{Phase, Plan};
+use crate::view::{Details, Doing, Phase, Plan};
 
 /// What the engine holds of the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +114,10 @@ pub trait Agent: Send + Sync {
     async fn remove(&self, data: bool) -> Result<(), AgentError>;
 
     async fn condition(&self) -> Condition;
+    /// What it was busy with when [`Agent::condition`] asked. Costs no question of its own.
+    async fn doing(&self) -> Option<Doing>;
+    /// `None`: this version cannot tell.
+    async fn details(&self) -> Result<Option<Details>, AgentError>;
     /// The account the running agent works for.
     async fn account(&self) -> Result<Option<Account>, AgentError>;
     /// Hands the sign-in to the running agent.
@@ -121,6 +125,8 @@ pub trait Agent: Send + Sync {
 
     /// Downloads a newer version beside the working one. `true`: there is one to change to.
     async fn fetch_update(&self) -> Result<bool, AgentError>;
+    /// [`Agent::fetch_update`] has found something new and its bytes are coming.
+    fn fetching(&self) -> bool;
     /// `long_waited`: the update has waited for a day. Then only work that is really being done
     /// holds it back, not work that is due soon.
     async fn pause(&self, long_waited: bool) -> Result<Pause, AgentError>;

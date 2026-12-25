@@ -107,9 +107,27 @@ pub enum Screen {
         updating: bool,
         /// The disk is too full for the next version of the agent, which needs so many free bytes.
         needs_bytes: Option<u64>,
+        /// `None`: the agent does not say, because it is older than this program or has just started.
+        doing: Option<Doing>,
     },
     /// Working, but the cloud cannot be reached.
     Offline,
+    /// Home and Offline for the curious: everything there is to know, and no switches.
+    Details {
+        online: bool,
+        plan: Plan,
+        plan_signed_out: bool,
+        doing: Option<Doing>,
+        /// `None`: it has not answered yet.
+        details: Option<Box<Details>>,
+        /// The agent is older than this screen and has nothing to tell.
+        old: bool,
+        newer: Newer,
+        needs_bytes: Option<u64>,
+        said: Said,
+        /// Where the log was saved: the name of the folder.
+        folder: Option<String>,
+    },
     Starting,
     Stopping,
     Stopped,
@@ -177,6 +195,161 @@ pub enum Screen {
     Updating,
 }
 
+/// What the agent is busy with, in its own words (`event_feed.py`); times are RFC 3339.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Doing {
+    pub kind: Busy,
+    /// Of a task.
+    pub name: Option<String>,
+    /// The messenger that a message waits for.
+    pub channel: Option<String>,
+    pub since: Option<String>,
+    /// When a used up plan is reset.
+    pub until: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Busy {
+    Idle,
+    Chat,
+    Whatsapp,
+    Telegram,
+    Task,
+    /// A message waits until `channel` is back.
+    Waiting,
+    /// The owner's plan is used up, the agent goes on when it is reset.
+    Limit,
+    /// Something else, or something a newer agent has a name for.
+    #[serde(other)]
+    Work,
+}
+
+/// How the agent stands and what it has done, as its `/details` says.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    pub version: Option<String>,
+    /// For a report only.
+    #[serde(skip_serializing)]
+    pub openclaw_version: Option<String>,
+    pub up_since: Option<String>,
+    /// The newest first.
+    pub events: Vec<Event>,
+    /// Only those the owner has connected.
+    pub messengers: Vec<Messenger>,
+    pub plan: Option<Usage>,
+    /// Of an agent that works on them.
+    pub credits: Option<Credits>,
+    pub next_task: Option<NextTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    pub at: String,
+    pub kind: Happening,
+    pub name: Option<String>,
+    pub channel: Option<String>,
+    pub provider: Option<String>,
+    pub seconds: Option<f64>,
+    pub until: Option<String>,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Happening {
+    Started,
+    Stopped,
+    Failed,
+    Updated,
+    Chat,
+    ChatFailed,
+    Messenger,
+    MessengerFailed,
+    Task,
+    TaskFailed,
+    Offline,
+    Online,
+    MessengerDown,
+    MessengerUp,
+    MessengerUnlinked,
+    Waiting,
+    Plan,
+    Limit,
+    LimitOver,
+    PlanSignedOut,
+    /// Of a newer agent: the window leaves it out.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Messenger {
+    pub channel: String,
+    pub connected: bool,
+}
+
+/// How much of the owner's plan is used up.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    pub state: Option<String>,
+    pub windows: Vec<Window>,
+    pub resumes_at: Option<String>,
+    /// Claude tells only while the agent works, so this can be hours ago.
+    pub limits_observed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Credits {
+    pub left: f64,
+    pub renews_at: Option<String>,
+    pub observed_at: Option<String>,
+}
+
+/// A plan has two, or only the weekly one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    pub window: String,
+    pub used_percent: f64,
+    pub reset_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextTask {
+    pub name: String,
+    pub at: String,
+}
+
+/// Is there a newer version of the agent?
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Newer {
+    Unknown,
+    Checking,
+    Downloading,
+    Latest,
+    /// It is here and takes the old one's place when the agent has nothing to do.
+    Ready,
+    /// The owner does not want to wait for a quiet hour: the end of the present work is enough.
+    Asked,
+}
+
+/// The answer to the two buttons of the details.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Said {
+    #[default]
+    Nothing,
+    Saving,
+    Saved,
+    NotSaved,
+    Sending,
+    Sent,
+    NotSent,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReportState {
@@ -223,6 +396,15 @@ pub enum Action {
         rows: u16,
     },
     SendReport,
+    /// Everything about the working agent; Back leads home.
+    Details,
+    /// Changes to the newer version as soon as the agent ends what it is doing.
+    UpdateAgent,
+    SaveLog,
+    /// Tells the support what is wrong, in the owner's words, with the log.
+    Tell {
+        text: String,
+    },
     AskRemove,
     Remove,
     /// From the tray: stop the agent and leave.

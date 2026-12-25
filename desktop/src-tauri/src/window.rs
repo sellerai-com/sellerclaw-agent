@@ -3,10 +3,13 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use sellerclaw_desktop_core::view::{Action, Screen};
 use tauri::async_runtime::spawn;
 use tauri::webview::PageLoadEvent;
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window};
+
+use crate::shell::Shell;
 
 const LABEL: &str = "main";
 const WIDTH: f64 = 440.0;
@@ -73,6 +76,11 @@ pub fn hide(app: &AppHandle) {
         tracing::warn!(%error, "the window did not close");
     }
     in_dock(app, false);
+    // Nobody reads the details any more, so the agent is not asked for them either.
+    let shell = app.state::<Shell>();
+    if matches!(shell.view().screen, Screen::Details { .. }) {
+        shell.act(Action::Back);
+    }
 }
 
 /// Whether the owner has it before the eyes. A minimized window is visible to Windows and to Linux.

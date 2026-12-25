@@ -1,5 +1,6 @@
 //! The agent is here: watching it, updating it, stopping and starting it.
 
+use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
 
@@ -38,6 +39,8 @@ const WHY_EVERY: Duration = Duration::from_secs(60);
 const UPDATE_FIRST: Duration = Duration::from_secs(10 * 60);
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const UPDATE_TRY: Duration = Duration::from_secs(60);
+/// The owner waits for it.
+const UPDATE_ASKED: Duration = Duration::from_secs(10);
 /// An agent with a job every few minutes never has a quiet hour ahead.
 const UPDATE_LONG: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -51,17 +54,37 @@ pub(super) struct Update {
     check_at: Option<Instant>,
     try_at: Option<Instant>,
     /// Since then it is downloaded and waits for a quiet moment.
-    here_since: Option<Instant>,
+    pub(super) here_since: Option<Instant>,
+    /// The owner does not want to wait for a quiet hour.
+    pub(super) asked: bool,
     /// `None`: the disk is too full for it.
-    fetching: Option<JoinHandle<Result<Option<bool>, AgentError>>>,
-    short_of_disk: bool,
+    pub(super) fetching: Option<JoinHandle<Result<Option<bool>, AgentError>>>,
+    pub(super) short_of_disk: bool,
+    /// The last look, at `looked_at`, found nothing newer.
+    pub(super) latest: bool,
+    looked_at: Option<Instant>,
 }
 
 impl Update {
     pub(super) fn after(&mut self, wait: Duration) {
         self.check_at = Some(Instant::now() + wait);
-        self.try_at = None;
-        self.here_since = None;
+        (self.try_at, self.here_since, self.looked_at) = (None, None, None);
+        (self.asked, self.latest) = (false, false);
+    }
+
+    /// Looks for a newer version now, unless that was done `lately`.
+    pub(super) fn look_soon(&mut self, lately: Duration) {
+        if self.looked_at.is_none_or(|at| at.elapsed() > lately) {
+            self.check_at = Some(Instant::now());
+        }
+    }
+
+    /// The downloaded version, at the end of what the agent is doing.
+    pub(super) fn ask(&mut self) {
+        if self.here_since.is_some() {
+            self.asked = true;
+            self.try_at = Some(Instant::now());
+        }
     }
 
     /// The agent is new or was just changed.
@@ -168,15 +191,19 @@ impl Flow {
                             Err(step) => return Ok(step),
                         }
                     }
-                    self.show(self.home(false));
-                    if let Some(step) = self.keep_updated().await? {
+                    if let Some(step) = self.show_everyday(true).await? {
+                        return Ok(step);
+                    }
+                    if let Some(step) = self.keep_updated(true).await? {
                         return Ok(step);
                     }
                 }
                 Condition::Offline if lasts >= OFFLINE_AFTER => {
-                    self.show(Screen::Offline);
+                    if let Some(step) = self.show_everyday(false).await? {
+                        return Ok(step);
+                    }
                     // The fault may be its own, and a newer version mends it.
-                    if let Some(step) = self.keep_updated().await? {
+                    if let Some(step) = self.keep_updated(false).await? {
                         return Ok(step);
                     }
                 }
@@ -205,7 +232,7 @@ impl Flow {
                 Condition::Silent | Condition::Starting => self.show(Screen::Starting),
                 // Not long enough to say anything: the screen stays, except the one that says nothing.
                 Condition::Offline | Condition::Elsewhere | Condition::Idle | Condition::Broken(_) => {
-                    if !matches!(self.view.borrow().screen, Screen::Home { .. }) {
+                    if !matches!(self.view.borrow().screen, Screen::Home { .. } | Screen::Details { .. }) {
                         self.show(Screen::Starting);
                     }
                 }
@@ -256,7 +283,7 @@ impl Flow {
         }
     }
 
-    fn home(&self, updating: bool) -> Screen {
+    pub(super) fn home(&self, updating: bool) -> Screen {
         Screen::Home {
             plan: self.thinking.plan,
             plan_signed_out: self.thinking.signed_out,
@@ -264,10 +291,14 @@ impl Flow {
             keep_awake: self.saved.keep_awake,
             updating,
             needs_bytes: self.update.short_of_disk.then_some(UPDATE_DISK_BYTES),
+            doing: self.doing.clone(),
         }
     }
 
-    fn everyday_press(&mut self, action: Action) -> Option<Step> {
+    pub(super) fn everyday_press(&mut self, action: Action) -> Option<Step> {
+        if self.details_press(&action) {
+            return None;
+        }
         match action {
             Action::Stop => Some(Step::Stop),
             Action::ChoosePlan => Some(Step::Brain),
@@ -308,12 +339,15 @@ impl Flow {
 
     /// Downloads a new version beside the working agent and changes to it while the agent has
     /// nothing to do.
-    async fn keep_updated(&mut self) -> Result<Option<Step>, Quit> {
+    async fn keep_updated(&mut self, online: bool) -> Result<Option<Step>, Quit> {
         let now = Instant::now();
         if self.update.fetching.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(task) = self.update.fetching.take()
         {
-            match task.await {
+            let found = task.await;
+            self.update.latest = matches!(found, Ok(Ok(Some(false))));
+            self.update.looked_at = matches!(found, Ok(Ok(_))).then_some(now);
+            match found {
                 Ok(Ok(Some(true))) => {
                     self.update.short_of_disk = false;
                     self.update.here_since.get_or_insert(now);
@@ -345,17 +379,22 @@ impl Flow {
                 agent.fetch_update().await.map(Some)
             }));
         }
+        if self.details.is_some() {
+            self.show(self.everyday_screen(online));
+        }
         if self.update.try_at.is_none_or(|at| now < at) {
             return Ok(None);
         }
-        self.update.try_at = Some(now + UPDATE_TRY);
-        let long_waited = self.update.here_since.is_some_and(|since| since.elapsed() >= UPDATE_LONG);
+        let asked = self.update.asked;
+        self.update.try_at = Some(now + if asked { UPDATE_ASKED } else { UPDATE_TRY });
+        let long_waited = asked || self.update.here_since.is_some_and(|since| since.elapsed() >= UPDATE_LONG);
         let agent = self.site.agent.clone();
         match self.attend(async move { agent.pause(long_waited).await }, Self::everyday_press).await? {
             Ok(Ok(Pause::Ready)) => {}
             Ok(_) => return Ok(None),
             Err(step) => return Ok(Some(step)),
         }
+        self.details = None;
         self.show(self.home(true));
         self.update.installed();
         // The new version proves itself for up to two minutes. The next start mends what Quit leaves
@@ -552,7 +591,8 @@ impl Flow {
                     }
                     let Some(token) = token else { continue };
                     self.show(Screen::Failed { removal, report: ReportState::Sending });
-                    let sent = self.send_report(token, &failure).await?;
+                    let sent = self.sending(token, &failure);
+                    let sent = self.finish(sent).await?;
                     report = if sent { ReportState::Sent } else { ReportState::NotSent };
                 }
                 _ => {}
@@ -601,12 +641,17 @@ impl Flow {
         Ok(Step::Look)
     }
 
-    async fn send_report(&mut self, token: String, failure: &Failure) -> Result<bool, Quit> {
+    /// The report on its way; `false` when it did not arrive.
+    pub(super) fn sending(
+        &self,
+        token: String,
+        failure: &Failure,
+    ) -> impl Future<Output = bool> + Send + use<> {
         let (cloud, system, agent) =
             (self.parts.cloud.clone(), self.parts.system.clone(), self.site.agent.clone());
         let (home, version) = (self.parts.config.home.clone(), self.parts.version.clone());
         let failure = failure.clone();
-        self.finish(async move {
+        async move {
             let (facts, log) = (system.facts().await, agent.log_tail(200).await);
             let report = Report::new(&home, &version, &facts, failure.step, &failure.error, &log);
             match cloud.send_report(&token, &report).await {
@@ -616,7 +661,6 @@ impl Flow {
                     false
                 }
             }
-        })
-        .await
+        }
     }
 }

@@ -19,7 +19,7 @@ impl Notices {
     pub fn next(&mut self, screen: &Screen, window_open: bool) -> Option<&'static str> {
         match screen {
             Screen::Installing { .. } => self.installing = true,
-            Screen::Home { plan_signed_out, .. } => {
+            Screen::Home { plan_signed_out, .. } | Screen::Details { plan_signed_out, .. } => {
                 let installed = std::mem::take(&mut self.installing);
                 if !plan_signed_out {
                     self.known = None;
@@ -57,6 +57,7 @@ mod tests {
         keep_awake: true,
         updating: false,
         needs_bytes: None,
+        doing: None,
     };
     const PLAN_SIGNED_OUT: Screen = Screen::Home {
         plan: Plan::Chatgpt,
@@ -65,6 +66,7 @@ mod tests {
         keep_awake: true,
         updating: false,
         needs_bytes: None,
+        doing: None,
     };
     const BLOCKED: Screen = Screen::Blocked { reason: Block::NoCredits };
 

@@ -20,7 +20,9 @@ use sellerclaw_desktop_core::host::Stream;
 use sellerclaw_desktop_core::report::Report;
 use sellerclaw_desktop_core::saved::{Holder, Saved, Stage, Store};
 use sellerclaw_desktop_core::system::{Facts, System};
-use sellerclaw_desktop_core::view::{Action, Phase, Plan, ReportState, Screen};
+use sellerclaw_desktop_core::view::{
+    Action, Busy, Details, Doing, Newer, Phase, Plan, ReportState, Said, Screen,
+};
 
 macro_rules! sees {
     ($run:expr, $screen:pat) => {
@@ -82,6 +84,15 @@ struct World {
     /// What a restart makes of the agent, and how long it takes.
     restarted: Option<Condition>,
     restart_takes: Duration,
+    doing: Option<Doing>,
+    /// `None`: an agent older than the screen.
+    details: Option<Details>,
+    /// How long a look for a newer version takes, and whether bytes come meanwhile.
+    fetch_takes: Duration,
+    arriving: bool,
+    agent_log: String,
+    reports: Vec<Report>,
+    report_troubles: VecDeque<CloudError>,
 }
 
 impl Default for World {
@@ -131,8 +142,28 @@ impl Default for World {
             stop_troubles: VecDeque::new(),
             restarted: None,
             restart_takes: Duration::ZERO,
+            doing: None,
+            details: Some(details()),
+            fetch_takes: Duration::ZERO,
+            arriving: false,
+            agent_log: "log".into(),
+            reports: Vec::new(),
+            report_troubles: VecDeque::new(),
         }
     }
+}
+
+fn details() -> Details {
+    serde_json::from_value(serde_json::json!({
+        "version": "5.3.0",
+        "openclaw_version": "2026.12.17",
+        "up_since": "2026-12-25T06:14:00+00:00",
+        "events": [{ "at": "2026-12-25T06:14:00+00:00", "kind": "started" }],
+        "messengers": [],
+        "plan": null,
+        "next_task": null,
+    }))
+    .unwrap()
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -334,6 +365,14 @@ impl Agent for FakeAgent {
         let mut world = self.world.lock().unwrap();
         world.conditions.pop_front().unwrap_or_else(|| world.condition.clone())
     }
+    async fn doing(&self) -> Option<Doing> {
+        self.world.lock().unwrap().doing.clone()
+    }
+    async fn details(&self) -> Result<Option<Details>, AgentError> {
+        note(&self.world, "details");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        Ok(self.world.lock().unwrap().details.clone())
+    }
     async fn account(&self) -> Result<Option<Account>, AgentError> {
         Ok((self.world.lock().unwrap().here != Here::Nothing).then(account))
     }
@@ -347,7 +386,12 @@ impl Agent for FakeAgent {
     }
     async fn fetch_update(&self) -> Result<bool, AgentError> {
         note(&self.world, "fetch update");
+        let takes = self.world.lock().unwrap().fetch_takes;
+        tokio::time::sleep(takes).await;
         Ok(self.world.lock().unwrap().update)
+    }
+    fn fetching(&self) -> bool {
+        self.world.lock().unwrap().arriving
     }
     async fn pause(&self, long_waited: bool) -> Result<Pause, AgentError> {
         note(&self.world, format!("pause long={long_waited}"));
@@ -394,7 +438,7 @@ impl Agent for FakeAgent {
         Some(6_400_000_000)
     }
     async fn log_tail(&self, _lines: u32) -> String {
-        "log".into()
+        self.world.lock().unwrap().agent_log.clone()
     }
 }
 
@@ -435,7 +479,9 @@ impl Cloud for FakeCloud {
     }
     async fn send_report(&self, _token: &str, report: &Report) -> Result<(), CloudError> {
         note(&self.0, format!("report {}", report.step));
-        Ok(())
+        let mut world = self.0.lock().unwrap();
+        world.reports.push(report.clone());
+        world.report_troubles.pop_front().map_or(Ok(()), Err)
     }
 }
 
@@ -493,6 +539,8 @@ fn parts(world: &Shared, saved: Option<Saved>) -> (Parts, tempfile::TempDir) {
     };
     let mut config = Config::new(Profile::Production, dir.path().into());
     config.web_url = "https://app.example".into();
+    config.downloads = dir.path().join("Downloads");
+    std::fs::create_dir(&config.downloads).unwrap();
     let parts = Parts {
         config,
         version: "1.0.0".into(),
@@ -781,6 +829,182 @@ async fn an_idle_agent_without_a_plan_says_why() {
     run.press(Action::OpenPage);
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert!(run.did("open https://app.example/settings/billing"));
+}
+
+// ---- the details ----
+
+impl Run {
+    /// The details are open and the agent has answered.
+    async fn at_details(world: World) -> Self {
+        let run = Self::at_home(world).await;
+        run.press(Action::Details);
+        sees!(run, Screen::Details { online: true, details: Some(_), .. });
+        run
+    }
+
+    fn saved_logs(&self) -> Vec<String> {
+        let files = std::fs::read_dir(self.dir.path().join("Downloads")).unwrap();
+        files.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn home_says_what_the_agent_is_busy_with() {
+    let chat = Doing { kind: Busy::Chat, name: None, channel: None, since: None, until: None };
+    let run = Run::at_home(World { doing: Some(chat.clone()), ..World::default() }).await;
+    assert!(matches!(run.screen(), Screen::Home { doing: Some(doing), .. } if doing == chat));
+    run.change(|world| world.doing = Some(Doing { kind: Busy::Idle, ..chat }));
+    sees!(run, Screen::Home { doing: Some(Doing { kind: Busy::Idle, .. }), .. });
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_agent_is_asked_for_details_only_while_they_are_open() {
+    let run = Run::at_home(World::default()).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(!run.did("details"));
+
+    run.press(Action::Details);
+    // At once, before the agent has said a word.
+    sees!(run, Screen::Details { details: None, old: false, .. });
+    let screen = sees!(run, Screen::Details { details: Some(_), .. });
+    assert!(matches!(screen, Screen::Details { details: Some(known), .. } if *known == details()));
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(run.times("details") > 5, "it is read again and again");
+    assert!(matches!(run.screen(), Screen::Details { .. }));
+
+    run.press(Action::Back);
+    sees!(run, Screen::Home { .. });
+    let asked = run.times("details");
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(run.times("details") <= asked + 1);
+    assert!(matches!(run.screen(), Screen::Home { .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_agent_has_nothing_to_tell_and_that_is_said() {
+    let run = Run::at_home(World { details: None, ..World::default() }).await;
+    run.press(Action::Details);
+    sees!(run, Screen::Details { details: None, old: true, .. });
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_details_follow_a_lost_connection_and_leave_by_stop() {
+    let run = Run::at_details(World::default()).await;
+    run.change(|world| world.condition = Condition::Offline);
+    sees!(run, Screen::Details { online: false, .. });
+    run.press(Action::Back);
+    sees!(run, Screen::Offline);
+    run.press(Action::Details);
+    sees!(run, Screen::Details { online: false, .. });
+    run.change(|world| world.condition = Condition::Working);
+    sees!(run, Screen::Details { online: true, .. });
+
+    // From the tray.
+    run.press(Action::Stop);
+    sees!(run, Screen::Stopped);
+    run.press(Action::Start);
+    sees!(run, Screen::Home { .. });
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_details_stay_open_while_the_program_asks_to_be_replaced() {
+    let run = Run::at_details(World::default()).await;
+    run.press(Action::MakeWay);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(run.did("pause long=false"));
+    assert!(matches!(run.screen(), Screen::Details { .. }), "{:?}", run.screen());
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_opens_the_details_learns_whether_the_agent_is_the_newest() {
+    let world = World { fetch_takes: Duration::from_secs(20), ..World::default() };
+    let run = Run::at_home(world).await;
+    assert!(!run.did("fetch update"));
+    run.press(Action::Details);
+    sees!(run, Screen::Details { newer: Newer::Checking, .. });
+    run.change(|world| world.arriving = true);
+    sees!(run, Screen::Details { newer: Newer::Downloading, .. });
+    sees!(run, Screen::Details { newer: Newer::Latest, .. });
+
+    // Not again at every opening.
+    run.press(Action::Back);
+    sees!(run, Screen::Home { .. });
+    run.press(Action::Details);
+    sees!(run, Screen::Details { newer: Newer::Latest, details: Some(_), .. });
+    assert_eq!(run.times("fetch update"), 1);
+    run.press(Action::Back);
+    tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+    run.press(Action::Details);
+    sees!(run, Screen::Details { newer: Newer::Downloading, .. });
+    assert_eq!(run.times("fetch update"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_newer_version_comes_when_the_owner_asks_and_the_agent_has_finished() {
+    let busy = [Pause::Busy, Pause::Busy, Pause::Busy, Pause::Ready];
+    let run = Run::at_details(World { update: true, pauses: busy.into(), ..World::default() }).await;
+    sees!(run, Screen::Details { newer: Newer::Ready, .. });
+    let asked = tokio::time::Instant::now();
+    run.press(Action::UpdateAgent);
+    sees!(run, Screen::Details { newer: Newer::Asked, .. });
+    // Nobody has to look at the details for it.
+    run.press(Action::Back);
+    sees!(run, Screen::Home { updating: true, .. });
+    assert!(asked.elapsed() < Duration::from_secs(45), "{:?}", asked.elapsed());
+    sees!(run, Screen::Home { updating: false, .. });
+    assert!(run.did("pause long=true"), "work that is only due soon does not hold it back");
+    assert_eq!(run.times("update"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_updated_when_nothing_newer_is_here() {
+    let run = Run::at_details(World::default()).await;
+    sees!(run, Screen::Details { newer: Newer::Latest, .. });
+    run.press(Action::UpdateAgent);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(!run.did("update") && !run.did("pause long=true"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_log_is_saved_for_the_owner_without_secrets() {
+    let agent_log = "signed in as someone@example.com\ntoken=abc123secret".into();
+    let run = Run::at_details(World { agent_log, ..World::default() }).await;
+    run.press(Action::SaveLog);
+    sees!(run, Screen::Details { said: Said::Saving, .. });
+    let screen = sees!(run, Screen::Details { said: Said::Saved, .. });
+    assert!(matches!(screen, Screen::Details { folder: Some(folder), .. } if folder == "Downloads"));
+    let [log] = &run.saved_logs()[..] else { panic!("one file") };
+    assert!(log.starts_with("program 1.0.0, agent 5.3.0, OpenClaw 2026.12.17\n"), "{log}");
+    assert!(log.contains("signed in as [e-mail]") && !log.contains("abc123secret"), "{log}");
+
+    std::fs::remove_dir_all(run.dir.path().join("Downloads")).unwrap();
+    run.press(Action::SaveLog);
+    sees!(run, Screen::Details { said: Said::NotSaved, folder: None, .. });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_problem_is_told_in_the_owners_words() {
+    let run = Run::at_details(World {
+        report_troubles: [CloudError::Offline("no network".into())].into(),
+        ..World::default()
+    })
+    .await;
+    let tell = || Action::Tell { text: " It does not answer since noon. ".into() };
+    run.press(tell());
+    sees!(run, Screen::Details { said: Said::NotSent, .. });
+    run.press(tell());
+    sees!(run, Screen::Details { said: Said::Sent, .. });
+    let report = run.world.lock().unwrap().reports.pop().unwrap();
+    assert_eq!(report.step, "asked");
+    assert_eq!(
+        report.error,
+        "It does not answer since noon.\n\nprogram 1.0.0, agent 5.3.0, OpenClaw 2026.12.17"
+    );
+    // The answer belongs to this visit.
+    run.press(Action::Back);
+    sees!(run, Screen::Home { .. });
+    run.press(Action::Details);
+    sees!(run, Screen::Details { said: Said::Nothing, .. });
 }
 
 #[tokio::test(start_paused = true)]

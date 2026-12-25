@@ -15,7 +15,7 @@ use sellerclaw_desktop_core::config::{CONTROL_PORT, Config, Profile, STOP_TIMEOU
 use sellerclaw_desktop_core::container::{ContainerAgent, Ports, spec};
 use sellerclaw_desktop_core::engine::{Check, Engine, EngineError, EngineKind, Progress};
 use sellerclaw_desktop_core::host::Stream;
-use sellerclaw_desktop_core::view::{Phase, Plan};
+use sellerclaw_desktop_core::view::{Busy, Happening, Phase, Plan};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -678,6 +678,61 @@ async fn an_update_cut_off_halfway_ends_with_the_container_that_works() {
         assert!(world.containers["agent"].server.is_some());
         assert_eq!(world.images.contains(goes), broken, "the new image stays under its tag");
     }
+}
+
+#[tokio::test]
+async fn the_agent_tells_what_it_is_doing_and_an_older_one_does_not() {
+    let (agent, world) = world();
+    agent.install(&|_, _, _| {}).await.unwrap();
+    assert_eq!(agent.condition().await, Condition::Working);
+    assert_eq!(agent.doing().await, None);
+    assert_eq!(agent.details().await.unwrap(), None);
+
+    let mut health = healthy();
+    health["now"] = json!({ "kind": "task", "name": "Morning report", "since": "2026-12-25T07:00:00+00:00" });
+    world.lock().unwrap().answer("GET /health", 200, health.clone());
+    let answer = json!({
+        "version": "5.3.0",
+        "openclaw_version": null,
+        "up_since": "2026-12-25T06:14:00+00:00",
+        "now": health["now"],
+        "events": [
+            { "at": "2026-12-25T07:00:00+00:00", "kind": "chat", "seconds": 26 },
+            { "at": "2026-12-25T06:59:00+00:00", "kind": "something_new", "of": "a newer agent" },
+        ],
+        "messengers": [{ "channel": "whatsapp", "connected": true }],
+        "plan": {
+            "provider": "chatgpt", "state": "ok",
+            "windows": [{ "window": "5h", "used_percent": 9, "reset_at": null }],
+            "limits_observed_at": "2026-12-25T06:58:00+00:00",
+        },
+        "credits": { "left": 6562.6884, "renews_at": "2027-01-05T14:43:08Z" },
+        "next_task": { "name": "Evening report", "at": "2026-12-25T15:00:00Z" },
+    });
+    world.lock().unwrap().answer("GET /details", 200, answer);
+    assert_eq!(agent.condition().await, Condition::Working);
+    let doing = agent.doing().await.unwrap();
+    assert_eq!((doing.kind, doing.name.as_deref()), (Busy::Task, Some("Morning report")));
+    let details = agent.details().await.unwrap().unwrap();
+    let kinds: Vec<_> = details.events.iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [Happening::Chat, Happening::Unknown]);
+    assert_eq!(details.events[0].seconds, Some(26.0));
+    assert_eq!(details.next_task.unwrap().name, "Evening report");
+    assert_eq!(details.credits.unwrap().left, 6562.6884);
+    let observed = details.plan.unwrap().limits_observed_at;
+    assert_eq!(observed.as_deref(), Some("2026-12-25T06:58:00+00:00"));
+
+    // Whatever stands there, the agent works.
+    for (now, busy) in
+        [(json!({ "kind": "dreaming" }), Some(Busy::Work)), (json!(7), None), (Value::Null, None)]
+    {
+        health["now"] = now;
+        world.lock().unwrap().answer("GET /health", 200, health.clone());
+        assert_eq!(agent.condition().await, Condition::Working);
+        assert_eq!(agent.doing().await.map(|doing| doing.kind), busy);
+    }
+    world.lock().unwrap().answer("GET /details", 500, json!({}));
+    assert!(agent.details().await.is_err());
 }
 
 #[tokio::test]
@@ -1488,6 +1543,13 @@ mod live {
         assert_eq!(agent.account().await.unwrap(), None);
         assert_eq!(agent.plan().await.unwrap().plan, Plan::Credits);
         lap("condition, account, plan");
+        // `None` of an agent from before the details.
+        if let Some(details) = agent.details().await.unwrap() {
+            println!("{details:?}");
+            assert!(details.version.is_some() && details.openclaw_version.is_some());
+            assert!(details.events.is_empty() && details.up_since.is_none(), "OpenClaw has never run");
+        }
+        lap("details");
         println!("pause: {:?}", agent.pause(false).await);
         println!("takes {:?} bytes", agent.disk_used().await);
         assert!(!agent.log_tail(20).await.is_empty());

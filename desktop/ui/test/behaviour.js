@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict'
 
+import { SAMPLES } from '../samples.js'
 import { openBrowser } from './browser.js'
 
 const browser = await openBrowser(process.argv[2] ?? 'chromium')
@@ -166,6 +167,67 @@ const checks = {
     await show(page, { screen: 'home', plan: 'credits', plan_signed_out: false, autostart: true, keep_awake: false, updating: true })
     await button(page, 'Stop agent').click({ force: true })
     assert.deepEqual(await sent(page), [], 'nothing is pressed during an update')
+    return page
+  },
+
+  async 'a word to the support is typed in peace and stays until it has arrived'() {
+    const page = await open({ screen: 'home' })
+    await settle(page)
+    await button(page, 'Details').click()
+    assert.deepEqual(await sent(page), [['act', { action: 'details' }]])
+    const { details } = SAMPLES
+    await show(page, details)
+    await settle(page)
+    await button(page, 'Report a problem').click()
+    assert.deepEqual(await sent(page), [], 'the program has not been told anything yet')
+    const field = page.getByLabel('What happened?')
+    assert.ok(await field.evaluate((node) => node === document.activeElement))
+    await page.keyboard.type('No answer ')
+    // The agent begins to work, and a line is added to the history.
+    await show(page, SAMPLES.details_chat)
+    await page.keyboard.type('since noon')
+    assert.equal(await field.inputValue(), 'No answer since noon')
+
+    // Looked away, and back.
+    await button(page, 'Cancel').click()
+    assert.ok(await button(page, 'Report a problem').evaluate((node) => node === document.activeElement))
+    await show(page, SAMPLES.home)
+    await show(page, details)
+    await settle(page)
+    await button(page, 'Report a problem').click()
+    assert.equal(await field.inputValue(), 'No answer since noon')
+
+    await button(page, 'Send').click()
+    assert.deepEqual(await sent(page), [['act', { action: 'tell', text: 'No answer since noon' }]])
+    await show(page, { ...details, said: 'sending' })
+    await button(page, 'Send').click({ force: true })
+    assert.deepEqual(await sent(page), [])
+    await show(page, { ...details, said: 'not_sent' })
+    assert.equal(await field.inputValue(), 'No answer since noon')
+    assert.match(await page.locator('.under').textContent(), /not sent/)
+    await button(page, 'Send').click()
+    await show(page, { ...details, said: 'sent' })
+    assert.equal(await field.count(), 0)
+    assert.match(await page.locator('.under').textContent(), /Thank you/)
+    await button(page, 'Report a problem').click()
+    assert.equal(await field.inputValue(), '')
+    return page
+  },
+
+  async 'the details change under the eyes and the buttons answer'() {
+    const page = await open({ screen: 'details_signed_out' })
+    await settle(page)
+    const feed = page.getByRole('list', { name: 'What the agent has done' })
+    await feed.evaluate((node) => (node.scrollTop = 120))
+    const view = SAMPLES.details_signed_out
+    const line = { ...view.details.events[0], kind: 'started' }
+    await show(page, { ...view, newer: 'ready', details: { ...view.details, events: [line, ...view.details.events] } })
+    assert.equal(await feed.evaluate((node) => node.scrollTop), 120)
+    await button(page, 'Save the log').click()
+    await button(page, 'Update').click()
+    assert.equal(await page.locator('[aria-busy]').count(), 0, 'nothing is locked')
+    await button(page, 'Back').click()
+    assert.deepEqual((await sent(page)).map((call) => call[1].action), ['save_log', 'update_agent', 'back'])
     return page
   },
 

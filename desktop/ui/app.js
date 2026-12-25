@@ -4,7 +4,7 @@ import { draw, spoken } from './screens.js'
 
 const LANGS = ['en', 'de', 'es', 'fr', 'pt', 'ru', 'zh']
 /** These leave the screen as it is; after any other press the program is about to show a new one. */
-const STAYS = ['open_page', 'chat', 'set_autostart', 'set_keep_awake']
+const STAYS = ['open_page', 'chat', 'set_autostart', 'set_keep_awake', 'update_agent', 'save_log', 'tell']
 /** The second half of a double click must not press what has just appeared under the pointer. */
 const DEAF_MS = 400
 /** A press can change nothing: Windows refused to restart, there is still no connection. Then the
@@ -18,8 +18,14 @@ const main = document.getElementById('screen')
 const say = document.getElementById('say')
 
 let view = null
+/** What the program knows nothing about: the open form of a screen. */
+let own = {}
+/** The unsent words of the owner outlive a closed window. */
+let draft = ''
 let words = {}
+/** The owner's language, and with their country: 9:30 in London is 9:30 AM in New York. */
 let lang = 'en'
+let locale = 'en'
 let pane = null
 let deafUntil = 0
 let busyUntil = 0
@@ -65,9 +71,15 @@ function morphChildren(old, fresh) {
 }
 
 function show(next) {
-  const html = document.createElement('template')
-  html.innerHTML = draw(next, words, lang)
   const same = view?.screen === next.screen
+  if (!same) own = {}
+  // It has arrived.
+  if (own.telling && view.said !== 'sent' && next.said === 'sent') {
+    own = {}
+    draft = ''
+  }
+  const html = document.createElement('template')
+  html.innerHTML = draw({ ...next, ...own }, words, locale)
   const before = view && spoken(view, words)
   view = next
   free()
@@ -105,8 +117,10 @@ main.addEventListener('click', (event) => {
   if (!button || button.getAttribute('aria-disabled') === 'true' || button.hasAttribute('aria-busy')) return
   if (event.detail > 1 || performance.now() < Math.max(deafUntil, busyUntil)) return
   if (button.dataset.copy) copy(button.dataset.copy)
+  if (button.dataset.ownAct) form(button.dataset.ownAct === 'tell')
   if (!button.dataset.act) return
   const action = JSON.parse(button.dataset.act)
+  if (action.action === 'tell') action.text = draft
   if (!STAYS.includes(action.action)) {
     free()
     button.setAttribute('aria-busy', 'true')
@@ -116,9 +130,22 @@ main.addEventListener('click', (event) => {
   bridge.act(action)
 })
 
+/** Opens and closes the form for a word to the support. */
+function form(telling) {
+  own = { telling }
+  show(view)
+  const field = main.querySelector('textarea')
+  if (field) field.value = draft
+  ;(field ?? main.querySelector('[data-own-act=tell]')).focus()
+}
+
+main.addEventListener('input', ({ target }) => {
+  if (target.id === 'what') draft = target.value
+})
+
 // The browser's own menu offers to reload the page; only paste and copy are of use here.
 main.addEventListener('contextmenu', (event) => {
-  if (!event.target.closest('.pane, .code')) event.preventDefault()
+  if (!event.target.closest('.pane, .code, textarea')) event.preventDefault()
 })
 
 function copy(text) {
@@ -150,8 +177,9 @@ async function openPane() {
 // ---- start ----
 
 async function texts() {
-  const wanted = (navigator.languages ?? [navigator.language]).map((tag) => tag.slice(0, 2).toLowerCase())
-  lang = bridge.lang ?? wanted.find((tag) => LANGS.includes(tag)) ?? 'en'
+  const speaks = (tag) => LANGS.includes(tag.slice(0, 2).toLowerCase())
+  locale = bridge.lang ?? (navigator.languages ?? [navigator.language]).find(speaks) ?? 'en'
+  lang = locale.slice(0, 2).toLowerCase()
   const read = async (name) => (await fetch(`i18n/${name}.json`)).json()
   const [english, own] = await Promise.all([read('en'), lang === 'en' ? {} : read(lang)])
   words = { ...english, ...own }

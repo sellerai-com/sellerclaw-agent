@@ -7,6 +7,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -32,7 +33,7 @@ use crate::docker_api::{
 };
 use crate::engine::podman::{Storage, Stored};
 use crate::engine::{Engine, EngineKind};
-use crate::view::{Phase, Plan};
+use crate::view::{Details, Doing, Phase, Plan};
 
 const DATA: &str = "/data";
 /// `/health` asks its supervisor first, and that may take five seconds.
@@ -63,6 +64,9 @@ const PAUSE: Duration = Duration::from_secs(2);
 const TRIES: u32 = 4;
 /// The engine measures everything it holds; nobody waits for the number meanwhile.
 const DISK_ANSWER: Duration = Duration::from_secs(60);
+
+/// Podman reads the image's settings, a few kilobytes, even when nothing is new.
+const SETTINGS: u64 = 1_000_000;
 
 const NO_SPACE: &[&str] = &["no space left", "disk quota exceeded"];
 const PORT_TAKEN: &[&str] =
@@ -150,6 +154,8 @@ struct Layers {
     unpacking_told: bool,
     /// Podman names a layer only when its turn comes.
     one_by_one: bool,
+    /// More than the image's settings comes over the wire: this is a new version.
+    arriving: bool,
 }
 
 #[derive(Debug, Default)]
@@ -170,6 +176,7 @@ impl Layers {
             layers: sizes.iter().map(layer).collect(),
             listed: !sizes.is_empty(),
             unpacking_told: false,
+            arriving: false,
             one_by_one: engine == EngineKind::Podman,
         }
     }
@@ -190,6 +197,7 @@ impl Layers {
         match status {
             "Downloading" => {
                 if let Some((current, total)) = bytes {
+                    self.arriving |= current > SETTINGS;
                     layer.loaded = current;
                     layer.size = layer.size.or(Some(total).filter(|total| *total > 0));
                 }
@@ -211,11 +219,12 @@ impl Layers {
 
     /// Podman's storage tells the rest: how it was before the download, and how it is now.
     fn see(&mut self, before: &Stored, now: &Stored) {
+        let mine = now.downloads.iter().filter(|(name, _)| !before.downloads.contains_key(*name));
+        let arrived: u64 = mine.map(|(_, size)| size).sum();
+        self.arriving |= arrived > SETTINGS;
         if !self.listed {
             return;
         }
-        let mine = now.downloads.iter().filter(|(name, _)| !before.downloads.contains_key(*name));
-        let arrived: u64 = mine.map(|(_, size)| size).sum();
         let new = self.layers.iter().filter(|(id, _)| !before.layers.contains(*id));
         let all_arrived = arrived >= new.filter_map(|(_, layer)| layer.size).sum();
         for (id, layer) in &mut self.layers {
@@ -268,6 +277,8 @@ struct Health {
     openclaw: OpenClaw,
     session: Session,
     last_command: Option<LastCommand>,
+    /// `null` when the agent does not know, absent in one that never does.
+    now: Option<Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -387,6 +398,7 @@ async fn request(
 struct Memory {
     port: Option<u16>,
     key: Option<String>,
+    doing: Option<Doing>,
 }
 
 #[derive(Clone)]
@@ -397,6 +409,8 @@ pub struct ContainerAgent {
     memory: Arc<Mutex<Memory>>,
     /// One plan's sign-in at a time, its end included.
     signing_in: Arc<Mutex<()>>,
+    /// The download under way brings something new.
+    arriving: Arc<AtomicBool>,
 }
 
 impl ContainerAgent {
@@ -407,6 +421,7 @@ impl ContainerAgent {
             api: Arc::new(DockerApi::new(engine)),
             memory: Arc::default(),
             signing_in: Arc::default(),
+            arriving: Arc::default(),
         }
     }
 
@@ -475,6 +490,9 @@ impl ContainerAgent {
                 if !layers.all_loaded() && heard.elapsed() > silence {
                     return Err(late());
                 }
+            }
+            if layers.arriving {
+                self.arriving.store(true, Ordering::Relaxed);
             }
             let (phase, done, total) = layers.meter();
             if told.is_none_or(|(last, at)| last != phase || at.elapsed() > Duration::from_millis(200)) {
@@ -1149,7 +1167,24 @@ impl Agent for ContainerAgent {
     }
 
     async fn condition(&self) -> Condition {
-        self.health().await.map_or(Condition::Silent, |(health, now)| health.condition(now))
+        let health = self.health().await;
+        let doing = health.as_ref().and_then(|(health, _)| health.now.clone());
+        self.memory.lock().await.doing = doing.and_then(|doing| serde_json::from_value(doing).ok());
+        health.map_or(Condition::Silent, |(health, now)| health.condition(now))
+    }
+
+    async fn doing(&self) -> Option<Doing> {
+        self.memory.lock().await.doing.clone()
+    }
+
+    async fn details(&self) -> Result<Option<Details>, AgentError> {
+        match self.ask(Method::GET, "/details", None, HEALTH_ANSWER).await? {
+            (200, body) => {
+                serde_json::from_value(body).map(Some).map_err(|error| AgentError::Failed(error.to_string()))
+            }
+            (404, _) => Ok(None),
+            (status, body) => Err(refusal(status, &body)),
+        }
     }
 
     async fn account(&self) -> Result<Option<Account>, AgentError> {
@@ -1190,9 +1225,14 @@ impl Agent for ContainerAgent {
     }
 
     async fn fetch_update(&self) -> Result<bool, AgentError> {
+        self.arriving.store(false, Ordering::Relaxed);
         self.fetch(None).await?;
         let Some(container) = self.container().await? else { return Ok(false) };
         self.newer(&container).await
+    }
+
+    fn fetching(&self) -> bool {
+        self.arriving.load(Ordering::Relaxed)
     }
 
     async fn pause(&self, long_waited: bool) -> Result<Pause, AgentError> {
@@ -1383,6 +1423,21 @@ mod tests {
         assert!(meter[unpack..].iter().all(|(phase, ..)| *phase == Phase::Unpack));
         assert!(meter[unpack..].is_sorted_by_key(|(_, done, _)| *done));
         assert_eq!(meter.last(), Some(&(Phase::Unpack, all, all)));
+    }
+
+    #[test]
+    fn a_new_version_is_told_from_a_mere_look() {
+        let arrives = |lines: &[Value]| {
+            let mut layers = Layers::new(&HashMap::new(), EngineKind::Podman);
+            for line in lines {
+                layers.hear(&serde_json::from_value(line.clone()).unwrap());
+            }
+            layers.arriving
+        };
+        let said = |status: &str, done: u64| json!({ "id": "f18232174bc9", "status": status, "progressDetail": { "current": done, "total": 3_642_247 } });
+        assert!(!arrives(&[said("Pulling fs layer", 0), said("Already exists", 0)]));
+        assert!(!arrives(&[said("Downloading", 9_000), said("Download complete", 0)]), "the settings alone");
+        assert!(arrives(&[said("Downloading", 9_000), said("Downloading", 2_000_000)]));
     }
 
     #[test]

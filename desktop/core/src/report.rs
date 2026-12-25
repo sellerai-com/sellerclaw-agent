@@ -1,10 +1,11 @@
 //! The support report: what went wrong and where, without passwords, tokens or messages.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::LazyLock;
 
+use chrono::Local;
 use regex::{Captures, Regex};
 use serde::Serialize;
 
@@ -16,6 +17,11 @@ const ERROR_CHARS: usize = 2_000;
 const FACT_CHARS: usize = 64;
 /// Enough for the newest [`REPORT_CHARS`], whatever the language.
 const READ_BYTES: u64 = 100_000;
+
+/// Of each log in a file for the owner: some days of work, and still opened by any editor.
+const SAVED_BYTES: u64 = 2_000_000;
+/// The same for the engine, which counts in lines.
+pub const SAVED_LINES: u32 = 10_000;
 
 const HIDDEN: &str = "[hidden]";
 const USER: &str = "[user]";
@@ -36,9 +42,9 @@ pub struct Report {
 impl Report {
     /// Cleans everything it is given; `home` is the program's folder with its own log.
     pub fn new(home: &Path, version: &str, facts: &Facts, step: &str, error: &str, agent_log: &str) -> Self {
-        let user = dirs::home_dir().and_then(|dir| Some(dir.file_name()?.to_str()?.to_owned()));
+        let user = user();
         let clean = |text: &str| clean(text, user.as_deref());
-        let own_log = end_of(&home.join("program.old.log")) + &end_of(&home.join("program.log"));
+        let own_log = own_log(home, READ_BYTES);
         let mut report = Self {
             app_version: first(version, FACT_CHARS),
             os: std::env::consts::OS.into(),
@@ -60,6 +66,28 @@ impl Report {
     }
 }
 
+/// Writes both logs, cleaned like a report, as a new file into `folder`. `versions` is its first line.
+pub fn save(folder: &Path, home: &Path, versions: &str, facts: &Facts, agent_log: &str) -> io::Result<()> {
+    let user = user();
+    let clean = |text: &str| clean(text, user.as_deref());
+    let own = clean(&own_log(home, SAVED_BYTES));
+    let agent = clean(newest(agent_log, SAVED_BYTES as usize));
+    let system = format!("{} {}, {}", std::env::consts::OS, facts.os_version, facts.arch);
+    let name = format!("SellerClaw-log-{}.txt", Local::now().format("%Y-%m-%d-%H%M%S"));
+    let mut file = File::create_new(folder.join(name))?;
+    write!(file, "{versions}\n{system}\n\n{OWN}{own}\n{AGENT}{agent}\n")?;
+    file.sync_all()
+}
+
+/// The name of the user's home folder.
+fn user() -> Option<String> {
+    Some(dirs::home_dir()?.file_name()?.to_str()?.to_owned())
+}
+
+fn own_log(home: &Path, bytes: u64) -> String {
+    end_of(&home.join("program.old.log"), bytes) + &end_of(&home.join("program.log"), bytes)
+}
+
 /// Characters, as the cloud counts them.
 fn length(text: &str) -> usize {
     text.chars().count()
@@ -78,10 +106,11 @@ fn newest(text: &str, room: usize) -> &str {
     &fits[start..]
 }
 
+const OWN: &str = "== program ==\n";
+const AGENT: &str = "\n== agent ==\n";
+
 /// Each log gets half of the room and what the other one leaves.
 fn logs(own: &str, agent: &str, room: usize) -> String {
-    const OWN: &str = "== program ==\n";
-    const AGENT: &str = "\n== agent ==\n";
     let room = room.saturating_sub(OWN.len() + AGENT.len());
     let agent = newest(agent, (room / 2).max(room.saturating_sub(length(own))));
     let own = newest(own, room - length(agent));
@@ -90,13 +119,13 @@ fn logs(own: &str, agent: &str, room: usize) -> String {
 }
 
 /// The end of a log file, from a whole line on. Nothing when it cannot be read.
-fn end_of(path: &Path) -> String {
+fn end_of(path: &Path, bytes_at_most: u64) -> String {
     let read = || {
         let mut file = File::open(path)?;
-        let skipped = file.metadata()?.len().saturating_sub(READ_BYTES);
+        let skipped = file.metadata()?.len().saturating_sub(bytes_at_most);
         file.seek(SeekFrom::Start(skipped))?;
         let mut bytes = Vec::new();
-        file.take(READ_BYTES).read_to_end(&mut bytes)?;
+        file.take(bytes_at_most).read_to_end(&mut bytes)?;
         let text = String::from_utf8_lossy(&bytes).into_owned();
         std::io::Result::Ok(match text.split_once('\n') {
             Some((_, whole_lines)) if skipped > 0 => whole_lines.to_owned(),
@@ -111,9 +140,13 @@ type Change = fn(&Captures<'_>) -> String;
 /// In this order: an address is cut before its parts can be taken for something else, and e-mail
 /// addresses go before the user's name that is often in them.
 static RULES: LazyLock<Vec<(Regex, Change)>> = LazyLock::new(|| {
-    let rules: [(&str, Change); 10] = [
+    let rules: [(&str, Change); 11] = [
         // Colours and titles of a terminal.
         (r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?", |_| String::new()),
+        // What was said: the agent's log repeats the beginning of every message and tool call.
+        (r"(\[openclaw_session\][^\r\n]*?[ \t](?:summary|data)=)[^\r\n]*", |found| {
+            format!("{}{HIDDEN}", &found[1])
+        }),
         // The name and password in an address, and everything after its path.
         (r#"(://)[^/\s@"']+@"#, |found| format!("{}{HIDDEN}@", &found[1])),
         (r#"(\w://[^\s"'<>?#]+)[?#][^\s"'<>]*"#, |found| format!("{}?{HIDDEN}", &found[1])),
@@ -226,6 +259,15 @@ mod tests {
             (r#"{"Authorization": "Bearer abc", "n": 1}"#, r#"{"Authorization": [hidden], "n": 1}"#),
             // One-time codes.
             ("enter KTRW-93PX or GR7K-Q2MXA", "enter [hidden] or [hidden]"),
+            // What was said in the chat.
+            (
+                "[openclaw_session] agent=supervisor type=session.message status=running summary=assistant: Привет, вот заказ",
+                "[openclaw_session] agent=supervisor type=session.message status=running summary=[hidden]",
+            ),
+            (
+                "09:02:43 [openclaw_session] type=agent phase=end data={\"text\": \"my data=1\"}\nnext summary=kept",
+                "09:02:43 [openclaw_session] type=agent phase=end data=[hidden]\nnext summary=kept",
+            ),
             // Addresses.
             ("GET https://x.example/a/b?code=1&t=2 200", "GET https://x.example/a/b?[hidden] 200"),
             ("open https://x.example/cb#access=1", "open https://x.example/cb?[hidden]"),

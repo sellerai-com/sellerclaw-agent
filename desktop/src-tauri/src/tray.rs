@@ -153,6 +153,7 @@ mod tests {
             keep_awake: true,
             updating: false,
             needs_bytes: None,
+            doing: None,
         };
         assert_eq!(ids(&home), [CHAT, STOP, OPEN, QUIT]);
         assert_eq!(ids(&Screen::Stopped), [CHAT, START, OPEN, QUIT]);

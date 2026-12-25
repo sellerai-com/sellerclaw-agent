@@ -71,6 +71,7 @@ const toggle = (label, action, on, off) =>
 const cloudWay = (t, kind = '') => btn(t('btn.use_cloud'), 'use_cloud', kind) + note(t('cloud_note'))
 
 const PLANS = { chatgpt: 'ChatGPT', claude: 'Claude' }
+const CHATS = { whatsapp: 'WhatsApp', telegram: 'Telegram' }
 const STEPS = ['prepare', 'download', 'start']
 const stepOf = (phase) => (phase === 'unpack' ? 1 : Math.max(0, STEPS.indexOf(phase)))
 const removeHere = (t) => btn(t('btn.remove_here'), 'ask_remove', 'bare')
@@ -78,6 +79,137 @@ const removeHere = (t) => btn(t('btn.remove_here'), 'ask_remove', 'bare')
 const homeState = (view) => (view.updating ? 'updating_' : view.plan_signed_out && PLANS[view.plan] ? 'waiting_' : '')
 /** A tray menu can be missing on Linux, so the window has the tray's way out. */
 const leave = (t, view) => (view.os === 'linux' ? [btn(t('btn.quit'), 'quit', 'link')] : [])
+
+// ---- the agent, looked at closely ----
+
+/** What the agent is busy with, for the texts: which one, and what they have to name. */
+function busy({ doing, plan }) {
+  if (!doing) return null
+  if (doing.kind === 'limit') return PLANS[plan] ? { state: 'limit', plan: PLANS[plan] } : { state: 'idle' }
+  const channel = CHATS[doing.channel ?? doing.kind]
+  if (doing.kind === 'waiting') return { state: channel ? 'waiting' : 'waiting_other', channel }
+  if (channel) return { state: 'messenger', channel }
+  return { state: ['idle', 'chat', 'task'].includes(doing.kind) ? doing.kind : 'work' }
+}
+
+/** How the agent is, in the place of a pill, and the way to know more. */
+function live(view, t) {
+  const now = busy(view)
+  const [kind, mark, text] =
+    view.screen === 'offline'
+      ? ['warn', BANG, t('pill.no_connection')]
+      : homeState(view) === 'waiting_'
+        ? ['warn', BANG, t('pill.not_working')]
+        : now?.state === 'limit'
+          ? ['warn', BANG, t('doing.limit')]
+          : now
+            ? ['ok', now.state === 'idle' ? TICK : SPIN, t(`doing.${now.state}`, now)]
+            : ['ok', TICK, t('pill.working')]
+  return `<button type="button" class="pill ${kind}"${press('details')}>${mark}<span>${text}</span><b>${t('btn.details')}</b>${GO}</button>`
+}
+
+const failure = (kind) => kind === 'failed' || kind.endsWith('_failed')
+/** A line of the history, or nothing for what only a newer agent can tell. */
+function happened(event, t, clock) {
+  const { kind, name, version } = event
+  const channel = CHATS[event.channel]
+  const plan = PLANS[event.provider]
+  const duration = clock.lasted(event.seconds)
+  const about = { name, version, channel, plan, duration }
+  const took = duration ? '_took' : ''
+  const key = {
+    started: '', stopped: '', failed: '', offline: '', online: '', chat_failed: '', updated: version ? '' : null,
+    chat: took, messenger: channel ? took : null,
+    messenger_failed: channel ? '' : null, messenger_down: channel ? '' : null, messenger_up: channel ? '' : null, messenger_unlinked: channel ? '' : null,
+    task: name ? took : '_unnamed', task_failed: name ? '' : '_unnamed',
+    waiting: channel ? '' : '_other',
+    plan: plan ? '' : '_credits', limit: plan ? '' : null, limit_over: plan ? '' : null, plan_signed_out: plan ? '' : null,
+  }[kind]
+  return key === undefined || key === null ? '' : t(`event.${kind}${key}`, about)
+}
+
+/** Newest first, a heading for every day. */
+function history(details, t, clock) {
+  let day = null
+  const lines = (details.events ?? []).flatMap((event) => {
+    const what = happened(event, t, clock)
+    if (!what || !clock.known(event.at)) return []
+    const its = clock.day(event.at)
+    const heading = its === day ? [] : [`<li class="day">${esc(its)}</li>`]
+    day = its
+    return [...heading, `<li${failure(event.kind) ? ' class="warn"' : ''}><time>${esc(clock.time(event.at))}</time><span>${what}</span></li>`]
+  })
+  return lines.length ? `<ul class="feed" tabindex="0" aria-label="${t('details.feed')}">${lines.join('')}</ul>` : ''
+}
+
+const NEWER = ['checking', 'downloading', 'latest', 'ready', 'asked']
+
+const WINDOWS = ['5h', 'week']
+/** What can stop the agent: the credits, or the limits of the owner's plan. Some plans have a limit
+    of five hours and one of a week, some only the weekly one, and each has its own line. */
+function limits(view, t, clock) {
+  const { plan: usage, credits } = view.details ?? {}
+  if (!PLANS[view.plan]) {
+    if (typeof credits?.left !== 'number') return []
+    const left = Math.floor(credits.left)
+    const number = clock.number(left)
+    const value = clock.ahead(credits.renews_at) ? t('details.credits_renew', { left: number, day: clock.date(credits.renews_at) }) : esc(number)
+    return [{ label: t('details.credits'), value, bad: left <= 0 }]
+  }
+  if (!usage || view.plan_signed_out) return []
+  const line = (label, used, reset) => {
+    const bad = used >= 100
+    const about = { percent: clock.percent(used), when: clock.reset(reset, t) }
+    return { label: t(label), value: t(`details.limit_${bad ? 'out' : 'used'}${about.when ? '_reset' : ''}`, about), bad }
+  }
+  const lines = WINDOWS.flatMap((name) => {
+    const its = (usage.windows ?? []).find(({ window }) => window === name)
+    // Claude tells only while the agent works: a limit that has been reset since is untouched.
+    return its ? [line(`details.limit_${name}`, clock.known(its.reset_at) && !clock.ahead(its.reset_at) ? 0 : its.used_percent, its.reset_at)] : []
+  })
+  const stopped = usage.state === 'limit_reached' && (!clock.known(usage.resumes_at) || clock.ahead(usage.resumes_at))
+  return stopped && !lines.some(({ bad }) => bad) ? [line('details.limit', 100, usage.resumes_at), ...lines] : lines
+}
+
+/** One line per thing that is known, and none for what is not. */
+function facts(view, t, size, clock) {
+  const { online, details } = view
+  const lines = []
+  const add = (label, value, { bad, button = '' } = {}) => lines.push(`<dt>${label}</dt><dd${bad ? ' class="warn"' : ''}><span>${value}</span>${button}</dd>`)
+  const events = details?.events ?? []
+  const last = events.find(({ kind }) => kind === 'offline' || kind === 'online')
+  const lost = !online && last?.kind === 'offline' && clock.known(last.at)
+  const off = lost ? t('details.cloud_off_since', { moment: clock.moment(last.at) }) : t('details.cloud_off')
+  add(t('details.cloud'), online ? t('details.cloud_on') : off, { bad: !online })
+  add(t('details.paid'), t(`brain.${PLANS[view.plan] ? view.plan : 'credits'}`))
+  const limited = limits(view, t, clock)
+  for (const { label, value, bad } of limited) add(label, value, { bad })
+  const seen = PLANS[view.plan] ? details?.plan?.limits_observed_at : details?.credits?.observed_at
+  if (limited.length && clock.known(seen)) lines.push(`<dd class="seen">${t('details.seen', { moment: clock.moment(seen) })}</dd>`)
+  if (details?.next_task && clock.known(details.next_task.at)) add(t('details.next'), t('details.next_value', { when: clock.when(details.next_task.at, t), name: details.next_task.name }))
+  for (const { channel, connected } of details?.messengers ?? [])
+    if (CHATS[channel]) add(CHATS[channel], t(`details.${connected ? 'connected' : 'unavailable'}`), { bad: !connected })
+  if (clock.known(details?.up_since)) add(t('details.up'), t('details.since', { moment: clock.moment(details.up_since) }))
+  const newer = view.needs_bytes ? t('newer.no_space', { size: size(view.needs_bytes, 'ceil') }) : NEWER.includes(view.newer) ? t(`newer.${view.newer}`) : ''
+  const version = [details?.version ? esc(details.version) : '', newer].filter(Boolean).join(', ')
+  const button = view.newer === 'ready' && !view.needs_bytes ? btn(t('btn.update'), 'update_agent', 'small') : ''
+  if (version) add(t('details.version'), version, { button })
+  return `<dl class="facts">${lines.join('')}</dl>`
+}
+
+/** `telling` is the window's own: the program hears of the form when it is sent. */
+function tellForm(view, t) {
+  const off = view.said === 'sending'
+  return `<div class="tell"><label for="what">${t('tell.what')}</label>
+    <textarea id="what" data-own rows="4" maxlength="1500" placeholder="${t('tell.example')}"></textarea>
+    <div class="foot"><button type="button" data-own-act="untell">${t('btn.cancel')}</button>${btn(t('btn.send'), { action: 'tell', text: '' }, 'main', { off })}</div>
+    <p class="under">${view.said === 'not_sent' ? t('details.not_sent') : off ? t('details.sending') : t('tell.note')}</p></div>`
+}
+
+function said(view, t) {
+  if (view.said === 'saved') return view.folder ? t('details.saved', { folder: view.folder }) : ''
+  return ['saving', 'not_saved', 'sending', 'sent', 'not_sent'].includes(view.said) ? t(`details.${view.said}`) : t('details.log_note')
+}
 
 // ---- screens ----
 
@@ -152,11 +284,11 @@ const S = {
     pic(art(0.95, { cloud: true }), h2(t('moving.title')), p(t('moving.text')), wait(t('moving.wait'))),
 
   home: (view, t, size) => {
-    const busy = view.updating
+    const changing = view.updating
     const plan = PLANS[view.plan]
     const state = homeState(view)
     const waits = state === 'waiting_'
-    const choose = (label, kind = '') => btn(label, 'choose_plan', kind, { off: busy })
+    const choose = (label, kind = '') => btn(label, 'choose_plan', kind, { off: changing })
     const thinking = plan
       ? row(
           t('home.plan', { plan }),
@@ -167,11 +299,7 @@ const S = {
     return (
       pic(
         art(1, { size: 'small', warn: waits }),
-        busy
-          ? pill('off', SPIN, t('pill.updating'))
-          : waits
-            ? pill('warn', BANG, t('pill.not_working'))
-            : pill('ok', TICK, t('pill.working')),
+        changing ? pill('off', SPIN, t('pill.updating')) : live(view, t),
         h2(t(`home.${state}title`)),
         p(
           view.needs_bytes && !state
@@ -180,20 +308,60 @@ const S = {
         ),
       ) +
       `<div class="rows">${thinking}` +
-      row(t('home.autostart'), t('home.autostart_text'), toggle(t('home.autostart'), 'set_autostart', view.autostart, busy)) +
-      row(t('home.awake'), t('home.awake_text'), toggle(t('home.awake'), 'set_keep_awake', view.keep_awake, busy)) +
+      row(t('home.autostart'), t('home.autostart_text'), toggle(t('home.autostart'), 'set_autostart', view.autostart, changing)) +
+      row(t('home.awake'), t('home.awake_text'), toggle(t('home.awake'), 'set_keep_awake', view.keep_awake, changing)) +
       '</div>' +
-      `<div class="foot">${btn(t('btn.chat'), 'chat', waits ? '' : 'main', { off: busy })}${btn(t('btn.stop'), 'stop', '', { off: busy })}</div>` +
-      fine(t, view, btn(t('btn.remove_here'), 'ask_remove', 'link', { off: busy }))
+      `<div class="foot">${btn(t('btn.chat'), 'chat', waits ? '' : 'main', { off: changing })}${btn(t('btn.stop'), 'stop', '', { off: changing })}</div>` +
+      fine(t, view, btn(t('btn.remove_here'), 'ask_remove', 'link', { off: changing }))
     )
   },
   offline: (view, t) =>
     pic(
       art(1, { warn: true }),
-      pill('warn', BANG, t('pill.no_connection')),
+      live(view, t),
       h2(t('offline.title')),
       p(t('offline.text')),
     ) + end(btn(t('btn.stop'), 'stop')),
+  details: (view, t, size, clock) => {
+    const { online, details } = view
+    const now = busy(view)
+    const full = now?.state === 'limit'
+    const until = full ? clock.when(view.doing.until, t) : ''
+    const waits = online && view.plan_signed_out && PLANS[view.plan]
+    const when = clock.when(view.doing?.since, t)
+    const [title, text] = !online
+      ? [t('offline.title'), t('offline.text')]
+      : waits
+        ? [t('home.waiting_title'), t('home.waiting_text', { plan: waits })]
+        : !now
+          ? [t('home.title'), t('home.text')]
+          : full
+            ? [t('event.limit', now), t(until ? 'details.full_until' : 'details.full', { when: until })]
+            : now.state === 'idle'
+              ? [t('details.idle_title'), t('details.idle_text')]
+              : now.channel && now.state === 'waiting'
+                ? [t('details.waiting_title', now), t('details.waiting_text')]
+                : now.state === 'waiting_other'
+                  ? [t('details.waiting_other_title'), t('details.waiting_text')]
+                  : [
+                      t(`details.${now.state}_title`, now),
+                      !when ? '' : now.state === 'task' && view.doing.name ? t('details.task_text', { name: view.doing.name, when }) : t('details.began', { when }),
+                    ]
+    const mark = !online ? pill('warn', BANG, t('pill.no_connection')) : waits || full ? pill('warn', BANG, t('pill.not_working')) : pill('ok', TICK, t('pill.working'))
+    const held = view.said === 'saving' || view.said === 'sending'
+    const past = details ? history(details, t, clock) || note(t('details.empty')) : view.old ? note(t('details.old')) : SPIN
+    return (
+      `<div class="top"><button type="button" class="link"${press('back')}>${GO}${t('btn.back')}</button>${mark}</div>` +
+      h2(title) +
+      (text ? p(text) : '') +
+      (view.telling ? tellForm(view, t) : facts(view, t, size, clock)) +
+      `<div class="past">${past}</div>` +
+      (view.telling
+        ? ''
+        : `<div class="foot">${btn(t('details.save'), 'save_log', '', { off: held })}<button type="button" data-own-act="tell"${held ? ' aria-disabled="true"' : ''}>${t('details.tell')}</button></div>` +
+          `<p class="under${['saved', 'sent'].includes(view.said) ? ' ok' : ''}">${said(view, t)}</p>`)
+    )
+  },
   starting: (view, t) => pic(art(0.5), h2(t('starting.title')), wait(t('starting.wait'))),
   stopping: (view, t) => pic(art(0.5), h2(t('stopping.title')), wait(t('stopping.wait'))),
   stopped: (view, t) =>
@@ -407,10 +575,55 @@ function sizes(lang) {
   }
 }
 
+/** Times, days and durations as the language writes them; `now` is there for the tests. */
+function clocks(lang, now) {
+  const form = (options) => new Intl.DateTimeFormat(lang, options)
+  const known = (at) => typeof at === 'string' && !Number.isNaN(Date.parse(at))
+  const time = (at) => form({ hour: '2-digit', minute: '2-digit' }).format(new Date(at))
+  const date = (at, month) => form({ day: 'numeric', month }).format(new Date(at))
+  /** Midnights between the two; a day of 23 hours is a day too. */
+  const daysAgo = (at) => {
+    const [then, today] = [new Date(at), new Date(now)].map((day) => new Date(day.getFullYear(), day.getMonth(), day.getDate()))
+    return Math.round((today - then) / 864e5)
+  }
+  const amount = (value, unit) => new Intl.NumberFormat(lang, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: 0 }).format(value).replace(/\s/g, '\u00a0')
+  return {
+    known,
+    time,
+    number: (value) => new Intl.NumberFormat(lang).format(value).replace(/\s/g, '\u00a0'),
+    /** `5 Jan`. */
+    date: (at) => date(at, 'short'),
+    ahead: (at) => known(at) && Date.parse(at) > now,
+    /** `Today`, `Yesterday`, `23 December`. */
+    day(at) {
+      const ago = daysAgo(at)
+      const name = ago === 0 || ago === 1 ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(-ago, 'day') : date(at, 'long')
+      return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1)
+    },
+    /** `17:22`, or with the day when that is not today. */
+    moment: (at) => (daysAgo(at) === 0 ? time(at) : form({ day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(at))),
+    /** The same inside a sentence: `at 17:22`. Empty when it is not known. */
+    when: (at, t) => (!known(at) ? '' : daysAgo(at) === 0 ? t.raw('time.today', { time: time(at) }) : t.raw('time.other', { day: date(at, 'short'), time: time(at) })),
+    /** Of a limit: days ahead only the day matters. */
+    reset(at, t) {
+      if (!known(at) || Date.parse(at) <= now) return ''
+      return Date.parse(at) - now < 864e5 ? this.when(at, t) : t.raw('time.day', { day: date(at, 'short') })
+    },
+    percent: (value) => new Intl.NumberFormat(lang, { style: 'percent' }).format(Math.min(100, Math.max(0, Number(value) || 0)) / 100),
+    lasted(seconds) {
+      if (!(seconds > 0)) return ''
+      const minutes = Math.round(seconds / 60)
+      if (seconds < 60) return amount(Math.max(1, seconds), 'second')
+      if (minutes < 60) return amount(minutes, 'minute')
+      return [amount(Math.floor(minutes / 60), 'hour'), minutes % 60 ? amount(minutes % 60, 'minute') : ''].filter(Boolean).join('\u00a0')
+    },
+  }
+}
+
 /** The window's HTML. A screen this file does not know comes from a newer program: it waits. */
-export function draw(view, words, lang = 'en') {
+export function draw(view, words, lang = 'en', now = Date.now()) {
   const screen = Object.hasOwn(S, view.screen) ? S[view.screen] : S.looking
-  return screen(view, speaker(words), sizes(lang))
+  return screen(view, speaker(words), sizes(lang), clocks(lang, now))
 }
 
 /** What a screen reader says when the screen stays and something on it has changed. */
@@ -420,6 +633,7 @@ export function spoken(view, words) {
   if (view.screen === 'signin' || view.screen === 'chatgpt') return view.code ?? ''
   if (view.screen === 'home') return raw(`home.${homeState(view)}title`)
   if (view.screen === 'failed') return ['sending', 'sent', 'not_sent'].includes(view.report) ? raw(`failed.${view.report}`) : ''
+  if (view.screen === 'details') return view.said === 'saved' ? raw('details.saved', { folder: view.folder ?? '' }) : ['not_saved', 'sent', 'not_sent'].includes(view.said) ? raw(`details.${view.said}`) : ''
   if (view.screen === 'account' && view.copied) return raw('account.copied')
   return ''
 }

@@ -38,7 +38,25 @@ pub enum Profile {
     Local,
 }
 
-/// Which SellerClaw cloud, which image. `SELLERCLAW_ENV` picks another profile, for testers and us.
+impl Profile {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "production" => Some(Self::Production),
+            "staging" => Some(Self::Staging),
+            "local" => Some(Self::Local),
+            _ => None,
+        }
+    }
+
+    /// The cloud this program was built for: staging in a beta, production in a stable version. It is
+    /// in the program itself, because the owner opens it from a menu and the system at sign-in, and
+    /// neither passes a variable.
+    fn built_for() -> Self {
+        option_env!("SELLERCLAW_BUILD_ENV").and_then(Self::named).unwrap_or(Self::Production)
+    }
+}
+
+/// Which SellerClaw cloud, which image. `SELLERCLAW_ENV` picks another profile than the build's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub profile: Profile,
@@ -54,6 +72,8 @@ pub struct Config {
     pub home: PathBuf,
     /// Files that came with the program (Windows, macOS: `engine/`). The window knows where they are.
     pub resources: Option<PathBuf>,
+    /// Where the owner finds what they asked to save.
+    pub downloads: PathBuf,
 }
 
 impl Config {
@@ -71,12 +91,9 @@ impl Config {
                 "https://staging-app.sellerclaw.ai",
                 "beta",
             ),
-            Profile::Local => (
-                "http://localhost:8000",
-                "http://host.docker.internal:8000",
-                "http://localhost:3000",
-                "latest",
-            ),
+            Profile::Local => {
+                ("http://localhost:8000", "http://host.docker.internal:8000", "http://localhost:3000", "beta")
+            }
         };
         Self {
             profile,
@@ -88,20 +105,18 @@ impl Config {
             volume: format!("{NAME}-data"),
             home,
             resources: None,
+            downloads: dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir),
         }
     }
 
     /// The profile from `SELLERCLAW_ENV`, the image from `SELLERCLAW_IMAGE`, the folder from
-    /// `SELLERCLAW_DESKTOP_HOME`; anything else is production in the user's own folder.
+    /// `SELLERCLAW_DESKTOP_HOME`; without them the build's own profile in the user's own folder.
     /// `SELLERCLAW_DESKTOP_NAME` renames the container, so a check never meets a real agent, and
     /// `SELLERCLAW_DESKTOP_RESOURCES` says where `engine/` lies when there is no window to know it.
     pub fn from_env() -> Self {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-        let profile = match var("SELLERCLAW_ENV").as_deref() {
-            Some("staging") => Profile::Staging,
-            Some("local") => Profile::Local,
-            _ => Profile::Production,
-        };
+        let profile =
+            var("SELLERCLAW_ENV").as_deref().and_then(Profile::named).unwrap_or_else(Profile::built_for);
         let home = var("SELLERCLAW_DESKTOP_HOME").map_or_else(default_home, PathBuf::from);
         let mut config = Self::new(profile, home);
         if let Some(image) = var("SELLERCLAW_IMAGE") {
