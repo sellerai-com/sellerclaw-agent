@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { tellAgentServer } from "./agent-server-notes.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -997,9 +998,20 @@ export function onCronChanged(event: unknown, ctx: HookCtx): void {
       void noteRemovedJobId(asString(event.jobId)).catch((err: unknown) => {
         warn(`sellerclaw-ui[cron]: could not record a removed job: ${errorText(err)}`);
       });
+    } else if (action === "started" && isMirroredEvent(event)) {
+      const job = isRecord(event.job) ? event.job : {};
+      const jobId = asString(event.jobId);
+      if (jobId) tellAgentServer(currentAccount(), { kind: "task_started", job_id: jobId, name: asString(job.name) });
     } else if (action === "finished" && isMirroredEvent(event)) {
       const entry = runEntryFromEvent(event);
       if (entry) {
+        tellAgentServer(currentAccount(), {
+          kind: "task_finished",
+          job_id: asString(entry.jobId),
+          name: asString(entry.jobName),
+          status: asString(entry.status) || undefined,
+          seconds: typeof entry.durationMs === "number" ? entry.durationMs / 1000 : undefined,
+        });
         void postRuns([entry]).then(() => {
           if (entry.usage === undefined) return completeFinishedRun(asString(entry.jobId));
           return undefined;

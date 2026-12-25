@@ -328,6 +328,26 @@ export function isAdmissionRaceFailure(errorText: string): boolean {
   return ADMISSION_RACE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const PLUGIN_RELOAD_PATTERN = /\bplugin (\S+) was reloaded or disabled\b/i;
+
+/**
+ * Whether the message met an engine plugin in the middle of being reloaded.
+ *
+ * While OpenClaw swaps a plugin — any of them, not only ours — it refuses every turn that would
+ * touch it, before the agent sees the text. The swap waits for the plugin's work to drain, so it
+ * takes seconds to half a minute, and the same message is admitted as soon as it is over (desktop
+ * program, 2026-12-25: WhatsApp was reloading for 33 s right after the first start, and two owner
+ * messages in a row came back as failed bubbles).
+ */
+export function isPluginReloadRefusal(errorText: string): boolean {
+  return PLUGIN_RELOAD_PATTERN.test(errorText ?? "");
+}
+
+/** The plugin such a refusal names, e.g. ``whatsapp``. */
+export function reloadingPlugin(errorText: string): string | undefined {
+  return PLUGIN_RELOAD_PATTERN.exec(errorText ?? "")?.[1]?.toLowerCase();
+}
+
 /**
  * Whether a turn was running when the engine went down and was cut off by that.
  *

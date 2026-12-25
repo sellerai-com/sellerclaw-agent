@@ -145,6 +145,8 @@ class AgentActivityReader:
     log_tail_bytes: int = 64 * 1024
     max_log_errors: int = 5
     connection_factory: Callable[[], GatewayRpc] = field(default=GatewayConnection)
+    #: Shown the rows of every answer, ``None`` when there was none. Must not raise.
+    on_rows: Callable[[list[dict[str, Any]] | None], object] | None = None
 
     async def probe(self) -> AgentActivityProbe:
         # Log errors are read independently of sessions: a crash that leaves no session
@@ -153,6 +155,7 @@ class AgentActivityReader:
         try:
             rows, sessions_total, latest = await self._read_gateway()
         except GatewayError as exc:
+            self._show(None)
             # Runs live in the gateway process. If it will not tell us about them, we cannot
             # claim one is in flight — an idle answer with the reason attached, not a broken
             # probe. The two reasons are worth telling apart: nothing listening is the normal
@@ -176,6 +179,7 @@ class AgentActivityReader:
             )
         except Exception as exc:  # noqa: BLE001 - surfaced as probe error
             _log.warning("agent_activity_probe_failed", error=str(exc))
+            self._show(None)
             return AgentActivityProbe(
                 state="error",
                 last_event_at=None,
@@ -189,7 +193,12 @@ class AgentActivityReader:
                 error=str(exc)[:500],
                 running_sessions=None,
             )
+        self._show(rows)
         return self._summarise(rows, sessions_total, latest, log_errors)
+
+    def _show(self, rows: list[dict[str, Any]] | None) -> None:
+        if self.on_rows is not None:
+            self.on_rows(rows)
 
     async def _read_gateway(self) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
         async with self.connection_factory() as conn:
@@ -404,9 +413,12 @@ def _default_log_file() -> Path:
     return Path(state_dir) / "logs" / "openclaw.log"
 
 
-def create_agent_activity_reader() -> AgentActivityReader:
+def create_agent_activity_reader(
+    on_rows: Callable[[list[dict[str, Any]] | None], object] | None = None,
+) -> AgentActivityReader:
     """Build a reader from environment (used by the ping loop)."""
     return AgentActivityReader(
+        on_rows=on_rows,
         working_window_seconds=_env_float("AGENT_ACTIVITY_WORKING_WINDOW_SEC", 30.0),
         recent_window_seconds=_env_float("AGENT_ACTIVITY_RECENT_WINDOW_SEC", 300.0),
         max_recent_errors=_env_int("AGENT_ACTIVITY_MAX_ERRORS", 5),

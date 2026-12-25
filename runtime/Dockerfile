@@ -163,6 +163,12 @@ RUN mkdir -p /opt/openclaw-plugins/openclaw-mem0 \
 # look the path up at build time, never hard-code a node_modules layout.
 RUN node --input-type=module -e "await import('grammy')"
 
+# A message that meets a plugin being reloaded waits in our chat plugin and is sent again
+# (isPluginReloadRefusal in plugins/sellerclaw-ui/src/run-outcome.ts). OpenClaw gives that refusal no
+# code of its own, only this sentence: if it is worded anew, owners get failed messages again.
+RUN grep -rqE 'Plugin \$\{[^}]+\} was reloaded or disabled' /app/dist --include='*.mjs' || \
+    { echo "FATAL: OpenClaw no longer says 'Plugin <id> was reloaded or disabled' — find its new wording and update isPluginReloadRefusal in plugins/sellerclaw-ui/src/run-outcome.ts" >&2; exit 1; }
+
 # Remove unused bundled extensions from the base image to speed up cold start.
 # OpenClaw scans all directories in the bundled extensions dir at startup, even when
 # allow/load filters are set, so the prune is about that scan, not disk: in 2026.9.1 the dir holds

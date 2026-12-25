@@ -416,6 +416,13 @@ class SellerClawConnectionClient:
             raise CloudConnectionError("Invalid move-here response")
         return result  # type: ignore[return-value]
 
+    async def fetch_billing_overview(self) -> dict[str, Any] | None:
+        """The owner's plan and credits (``GET /agent/billing/overview``); ``None``: refused."""
+        status, data = await self._request_json(
+            "GET", "/agent/billing/overview", timeout=httpx.Timeout(10.0, connect=5.0)
+        )
+        return data if status == 200 and isinstance(data, dict) else None
+
     async def fetch_browser_view_session_id(self) -> UUID | None:
         """Active browser-view session for this agent, or None when there is none.
 

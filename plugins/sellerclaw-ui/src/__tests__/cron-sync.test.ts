@@ -491,6 +491,26 @@ describe("runs", () => {
     expect(calls("/agent/cron/runs")).toEqual([]);
   });
 
+  it("notes the start and the end of a scheduled task for the owner's list of events", async () => {
+    scheduler.jobs = [
+      makeJob({ id: "ours", declarationKey: "sellerclaw:job:1" }),
+      makeJob({ id: "dream", declarationKey: "memory-core:x" }),
+    ];
+    await reconcile();
+    const job = { id: "ours", name: "Daily report", payload: { kind: "agentTurn", message: "secret text" } };
+    handlers.get("cron_changed")?.({ action: "started", jobId: "ours", runAtMs: 5, job }, {});
+    handlers.get("cron_changed")?.({ action: "started", jobId: "dream", runAtMs: 5 }, {});
+    handlers.get("cron_changed")?.(
+      { action: "finished", jobId: "ours", runAtMs: 5, status: "ok", durationMs: 4200, summary: "secret text", job },
+      {},
+    );
+    await __drainCronSync();
+    expect(calls("/internal/openclaw/notes")).toEqual([
+      { kind: "task_started", job_id: "ours", name: "Daily report" },
+      { kind: "task_finished", job_id: "ours", name: "Daily report", status: "ok", seconds: 4.2 },
+    ]);
+  });
+
   it("asks the agent server to backfill run history after the first accepted snapshot", async () => {
     await reconcile();
     const backfill = fetchMock.mock.calls.filter((c) => String(c[0]).endsWith("/internal/openclaw/cron/backfill-runs"));

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { isAdmissionRaceFailure, isTransportTurnFailure } from "../run-outcome.js";
+import {
+  isAdmissionRaceFailure,
+  isPluginReloadRefusal,
+  isTransportTurnFailure,
+} from "../run-outcome.js";
 
 /**
  * Which failures a turn may re-ask on its own.
@@ -80,4 +84,21 @@ describe("isAdmissionRaceFailure", () => {
   ])("does not re-dispatch %s (%s)", (text) => {
     expect(isAdmissionRaceFailure(text)).toBe(false);
   });
+});
+
+describe("isPluginReloadRefusal", () => {
+  it("knows the engine's words for a plugin that is being swapped", () => {
+    expect(
+      isPluginReloadRefusal(
+        "PluginInstanceUnavailableError: Plugin whatsapp was reloaded or disabled; use its current tools.",
+      ),
+    ).toBe(true);
+  });
+
+  it.each(["", "model run aborted", "Plugin whatsapp is not installed"])(
+    "leaves %s alone",
+    (text) => {
+      expect(isPluginReloadRefusal(text)).toBe(false);
+    },
+  );
 });

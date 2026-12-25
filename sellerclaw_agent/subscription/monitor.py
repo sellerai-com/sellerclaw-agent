@@ -20,6 +20,7 @@ import structlog
 
 from sellerclaw_agent.async_backoff import sleep_until
 from sellerclaw_agent.bundle.manifest import bundle_manifest_from_mapping
+from sellerclaw_agent.server.event_feed import get_event_feed
 from sellerclaw_agent.server.storage import ManifestStorage
 from sellerclaw_agent.subscription import chatgpt_auth, claude_cli
 from sellerclaw_agent.subscription.overlay import resolve_overlay
@@ -357,6 +358,7 @@ class AiSubscriptionMonitor:
             _log.warning("ai_subscription_observe_failed", error=str(exc)[:300])
             return
         self._latest = status
+        get_event_feed().saw_plan(status.to_ping_payload() if status is not None else None)
         if status is not None:
             try:
                 atomic_write_json(status_path(self.data_dir), status.to_status_file())

@@ -23,6 +23,7 @@ import structlog
 from openclaw_diagnostics.gateway import GatewayConnection, GatewayError, GatewayUnreachableError
 
 from sellerclaw_agent.async_backoff import sleep_until
+from sellerclaw_agent.server.event_feed import get_event_feed
 
 _log = structlog.get_logger(__name__)
 
@@ -151,7 +152,11 @@ class WhatsappStatusMonitor:
 
     async def refresh(self) -> None:
         try:
-            self._latest = await read_whatsapp_status(self._factory)
+            async with self._factory() as conn:
+                # All messengers in the one answer: the owner's list of events names Telegram too.
+                payload = await conn.call("channels.status", {}, timeout=STATUS_CALL_TIMEOUT_S)
+            self._latest = parse_whatsapp_status(payload, observed_at=datetime.now(UTC))
+            get_event_feed().saw_channels(payload)
         except GatewayUnreachableError:
             # OpenClaw stopped: what we knew about the link is no longer current.
             self._latest = None

@@ -577,6 +577,96 @@ describe("registerInboundRoute", () => {
     }
   });
 
+  describe("while the engine reloads one of its plugins", () => {
+    // The owner's first messages after the desktop program started the agent, 2026-12-25: OpenClaw
+    // was reloading WhatsApp, and every message of those 33 seconds came back as a failed bubble.
+    const refusal = new Error(
+      "Plugin whatsapp was reloaded or disabled; use its current tools.",
+    );
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn();
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      fetchMock.mockReset().mockImplementation(async () => new Response(null, { status: 200 }));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      readBodyMock.mockResolvedValue({
+        ok: true,
+        value: { chat_id: "c1", agent_id: "supervisor", user_id: "u1", text: "hi" },
+      });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      globalThis.fetch = originalFetch;
+    });
+
+    const endings = (): string[] =>
+      fetchMock.mock.calls
+        .filter((c) => /\/internal\/openclaw\/turn\/[0-9a-f-]+\/end$/.test(String(c[0])))
+        .map((c) => (JSON.parse(String((c[1] as RequestInit).body)) as { status: string }).status);
+    const notes = (): unknown[] =>
+      fetchMock.mock.calls
+        .filter((c) => String(c[0]).endsWith("/internal/openclaw/notes"))
+        .map((c) => JSON.parse(String((c[1] as RequestInit).body)));
+    // Not awaited: the handler stays open for the whole turn, and the turn waits for the clock.
+    const send = (): void => {
+      const { api, registerHttpRoute } = buildApi();
+      registerInboundRoute(api as import("openclaw/plugin-sdk/core").OpenClawPluginApi);
+      void getHandler(registerHttpRoute)(
+        { headers: {} } as IncomingMessage,
+        { statusCode: 0, end: vi.fn() } as unknown as ServerResponse,
+      );
+    };
+
+    it("holds the message until the reload is over, then answers it", async () => {
+      const reloadedAt = Date.now() + 33_000;
+      dispatchMock.mockImplementation(async (arg: DeliverArg) => {
+        if (Date.now() < reloadedAt) throw refusal;
+        await answerOwner(arg);
+      });
+
+      send();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(endings()).toEqual([]);
+      expect(notes()).toEqual([{ kind: "message_waits", channel: "whatsapp" }]);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(endings()).toEqual(["completed"]);
+      expect(notes().at(-1)).toEqual({ kind: "message_through" });
+      // Tries are few: each of them uploads the message's attachments again.
+      expect(dispatchMock.mock.calls.length).toBeLessThanOrEqual(8);
+    });
+
+    it("tells the owner when the plugin never comes back", async () => {
+      dispatchMock.mockRejectedValue(refusal);
+
+      send();
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(endings()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(endings()).toEqual(["failed"]);
+      expect(notes().at(-1)).toEqual({ kind: "message_refused" });
+      expect(notes()).toHaveLength(2);
+    });
+
+    it("answers all the same when nobody takes the notes", async () => {
+      const reloadedAt = Date.now() + 5_000;
+      dispatchMock.mockImplementation(async (arg: DeliverArg) => {
+        if (Date.now() < reloadedAt) throw refusal;
+        await answerOwner(arg);
+      });
+      fetchMock.mockImplementation(async (url: unknown) => {
+        if (String(url).endsWith("/internal/openclaw/notes")) throw new Error("connection refused");
+        return new Response(null, { status: 200 });
+      });
+
+      send();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(endings()).toEqual(["completed"]);
+    });
+  });
+
   it("does not re-dispatch a rejection that is not an admission race", async () => {
     // A crashed run fails the same way twice; retrying it would only delay telling the owner.
     const originalFetch = globalThis.fetch;

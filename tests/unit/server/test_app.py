@@ -245,6 +245,8 @@ def test_get_health_edge_ping_disabled(
     assert body["openclaw"]["status"] == "stopped"
     assert body["session"]["connected"] is False
     assert body["session"]["signed_in"] is False
+    # Nobody asked OpenClaw yet: unknown, not idle.
+    assert "now" not in body
 
 
 def test_get_health_unhealthy_when_ping_not_alive(

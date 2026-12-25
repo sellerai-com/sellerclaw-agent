@@ -44,8 +44,10 @@ from sellerclaw_agent.server import (
     activity_routes,
     ai_subscription_routes,
     cron_routes,
+    details_routes,
     media_upload,
 )
+from sellerclaw_agent.server.event_feed import EventFeed, get_event_feed, install_event_feed
 from sellerclaw_agent.server.secrets_store import get_secrets
 from sellerclaw_agent.server.schemas import (
     AuthStatusResponse,
@@ -115,6 +117,10 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
     stop = asyncio.Event()
     background_holders: list[dict[str, Any]] = []
     supervisor_executor: ThreadPoolExecutor | None = None
+    # Not a watched task: whatever becomes of the owner's list of events, the agent is healthy.
+    feed = EventFeed(data_dir / "events.json") if _edge_ping_enabled() else EventFeed()
+    install_event_feed(feed)
+    feed_saver = asyncio.create_task(feed.run(stop), name="event_feed")
     if _edge_ping_enabled():
         from sellerclaw_agent.cloud.chat_listener import run_edge_chat_sse_loop
         from sellerclaw_agent.cloud.hooks_listener import run_edge_hooks_sse_loop
@@ -277,6 +283,9 @@ async def _app_lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await _notify_cloud_going_offline(data_dir)
 
         stop.set()
+        feed_saver.cancel()
+        await feed.close()
+        install_event_feed(None)
         from sellerclaw_agent.cloud.restore_after_connect import install_post_connect_restore
         from sellerclaw_agent.server.runtime_registry import install_runtime_registry
 
@@ -441,6 +450,7 @@ async def health() -> dict[str, Any]:
         "openclaw": openclaw_payload,
         "session": session_payload,
         "last_command": last_command,
+        "now": get_event_feed().now(),
     }
 
 
@@ -764,5 +774,7 @@ app.include_router(control_plane)
 app.include_router(media_upload.router)
 app.include_router(cron_routes.router)
 app.include_router(activity_routes.router)
+app.include_router(details_routes.router)
+app.include_router(details_routes.plugin_router)
 app.include_router(ai_subscription_routes.owner_router)
 app.include_router(ai_subscription_routes.plugin_router)

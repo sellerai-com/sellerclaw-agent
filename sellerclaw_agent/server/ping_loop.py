@@ -55,6 +55,7 @@ from sellerclaw_agent.server.edge_commands import (
     CompletedRemoteCommand,
     RemoteCommandWork,
 )
+from sellerclaw_agent.server.event_feed import get_event_feed
 from sellerclaw_agent.server.runtime_registry import EdgeRuntimeRegistry
 from sellerclaw_agent.subscription.monitor import get_ai_subscription_monitor
 
@@ -175,7 +176,8 @@ async def run_edge_ping_loop(
     session_storage = EdgeSessionStorage(data_dir)
     client = SellerClawConnectionClient(credentials_storage=creds_storage)
     container_mgr = create_supervisor_manager()
-    activity_reader = create_agent_activity_reader()
+    feed = get_event_feed()
+    activity_reader = create_agent_activity_reader(feed.saw_sessions)
     loop = asyncio.get_running_loop()
     openclaw_status = os.environ.get("SELLERCLAW_REPORTED_OPENCLAW_STATUS", "stopped")
     openclaw_error = os.environ.get("SELLERCLAW_REPORTED_OPENCLAW_ERROR") or None
@@ -252,6 +254,7 @@ async def run_edge_ping_loop(
             container_mgr.probe_browser_status,
         )
         browser_payload = _browser_ping_payload(browser_probe)
+        feed.saw_openclaw(openclaw_status)
         activity_payload = agent_activity_ping_payload(await activity_reader.probe())
 
         sess = session_storage.load()
@@ -371,6 +374,7 @@ async def run_edge_ping_loop(
             continue
         except CloudConnectionError as exc:
             _log.warning("edge_ping_connection_error", error=str(exc))
+            feed.lost_cloud()
             consecutive_errors += 1
             registry.mark_ping_error(str(exc))
             sleep_seconds = ping_interval_after_error(consecutive_errors)
@@ -379,6 +383,7 @@ async def run_edge_ping_loop(
 
         consecutive_errors = 0
         registry.mark_ping_success()
+        feed.reached_cloud()
         # A ping the cloud accepted means this instance holds the session: its cron jobs run.
         standby.request_active()
         await _reconcile_cron_standby(standby, openclaw_status)

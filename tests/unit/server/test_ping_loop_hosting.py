@@ -23,6 +23,7 @@ from sellerclaw_agent.cloud.exceptions import (
     CloudConnectionError,
 )
 from sellerclaw_agent.server.edge_commands import CommandResultStore, CompletedRemoteCommand, RemoteCommandWork
+from sellerclaw_agent.server.event_feed import EventFeed, install_event_feed
 from sellerclaw_agent.server.ping_loop import AGENT_PROTOCOL_VERSION, HAND_OVER_RETRY_S, run_edge_ping_loop
 from sellerclaw_agent.server.runtime_registry import EdgeRuntimeRegistry
 
@@ -497,3 +498,40 @@ async def test_an_openclaw_that_was_stopped_later_does_not_end_the_session(
     assert client.ping.await_count == 2
     client.disconnect.assert_not_awaited()
     client.connect.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(CloudConnectionError("network down"), ["started", "offline"], id="no-connection"),
+        pytest.param(CloudAgentRunsInCloudError("runs in cloud"), ["started"], id="refused-is-not-offline"),
+        pytest.param(None, ["started"], id="connected"),
+    ],
+)
+async def test_the_owners_list_of_events_hears_about_the_connection(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: Exception | None, expected: list[str]
+) -> None:
+    now = [1_798_190_000.0]
+    feed = EventFeed(clock=lambda: now[0])
+    install_event_feed(feed)
+    client = _connecting_client()
+    if error is not None:
+        client.connect = AsyncMock(side_effect=error)
+    rounds = [0]
+
+    def _minutes_pass(_loop: _Loop) -> bool:
+        now[0] += 60
+        rounds[0] += 1
+        return rounds[0] < 3
+
+    try:
+        await _run_loop(
+            monkeypatch=monkeypatch,
+            tmp_path=tmp_path,
+            client=client,
+            openclaw_status="running",
+            on_sleep=_minutes_pass,
+        )
+    finally:
+        install_event_feed(None)
+    assert [event["kind"] for event in reversed((feed.snapshot() or {})["events"])] == expected

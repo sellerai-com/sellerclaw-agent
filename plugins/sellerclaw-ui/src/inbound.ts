@@ -1,3 +1,4 @@
+import { tellAgentServer } from "./agent-server-notes.js";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 import { dispatchInboundDirectDmWithReasoning } from "./inbound-reply-with-reasoning.js";
 import { isReasoningReplyPayload } from "openclaw/plugin-sdk/reply-payload";
@@ -29,12 +30,14 @@ import {
   claimContinuation,
   consumeOwnerAbort,
   isAdmissionRaceFailure,
+  isPluginReloadRefusal,
   isCutOffByShutdown,
   isHumanNeededFailure,
   isTransportTurnFailure,
   markOwnerAbort,
   MAX_CONTINUATIONS,
   readRunOutcome,
+  reloadingPlugin,
   resetContinuations,
 } from "./run-outcome.js";
 import {
@@ -503,6 +506,16 @@ const MAX_ADMISSION_REDISPATCHES = 2;
  * reads it as the assistant thinking rather than as a stall.
  */
 const ADMISSION_REDISPATCH_DELAY_MS = 750;
+
+/**
+ * How often, and for how long, a message is offered again while the engine reloads a plugin (see
+ * {@link isPluginReloadRefusal}). The reload seen in the field took 33 s; a plugin that is still
+ * away after a minute and a half was switched off, and the owner should be told. The pauses grow
+ * from the first number to the second: every try uploads the message's attachments anew.
+ */
+const PLUGIN_RELOAD_REDISPATCH_DELAY_MS = 2_000;
+const PLUGIN_RELOAD_REDISPATCH_MAX_DELAY_MS = 8_000;
+const PLUGIN_RELOAD_WAIT_MS = 90_000;
 
 /**
  * Longest a turn keeps the owner's message pending while it waits in the engine's queue.
@@ -1378,8 +1391,9 @@ async function startInboundTurn(params: {
    *
    * Bounded and conditional, because a retry is only ever right for a race:
    *
-   *  * the rejection must name one (see {@link isAdmissionRaceFailure}) — anything else would
-   *    fail identically and belongs in front of the owner;
+   *  * the rejection must name one (see {@link isAdmissionRaceFailure}) or a plugin being
+   *    reloaded (see {@link isPluginReloadRefusal}) — anything else would fail identically and
+   *    belongs in front of the owner;
    *  * nothing may have reached the chat yet. A dispatch that already streamed part of an answer
    *    was admitted; whatever killed it afterwards is a different failure, and re-running it
    *    would say the same things twice.
@@ -1395,22 +1409,52 @@ async function startInboundTurn(params: {
     } catch (err: unknown) {
       lastError = err;
     }
-    for (let attempt = 1; attempt <= MAX_ADMISSION_REDISPATCHES; attempt += 1) {
-      if (!isAdmissionRaceFailure(String(lastError)) || deliveryCount > 0 || partsTurnStarted) {
+    const reloadDeadline = Date.now() + PLUGIN_RELOAD_WAIT_MS;
+    let races = 0;
+    let reloadWaits = 0;
+    while (deliveryCount === 0 && !partsTurnStarted && !ownerTurn.stopped) {
+      const refusal = String(lastError);
+      let delay: number;
+      if (isPluginReloadRefusal(refusal) && Date.now() < reloadDeadline) {
+        reloadWaits += 1;
+        delay = Math.min(
+          PLUGIN_RELOAD_REDISPATCH_DELAY_MS * reloadWaits,
+          PLUGIN_RELOAD_REDISPATCH_MAX_DELAY_MS,
+        );
+        if (reloadWaits === 1) {
+          tellAgentServer(account, { kind: "message_waits", channel: reloadingPlugin(refusal) });
+          logDelivery(
+            api,
+            `inbound dispatch waits for a plugin reload session_key=${sessionKey}: ${refusal}`,
+          );
+        }
+      } else if (isAdmissionRaceFailure(refusal) && races < MAX_ADMISSION_REDISPATCHES) {
+        races += 1;
+        delay = ADMISSION_REDISPATCH_DELAY_MS * races;
+        logDelivery(
+          api,
+          `inbound dispatch refused by an admission race, retrying ` +
+            `attempt=${races}/${MAX_ADMISSION_REDISPATCHES} session_key=${sessionKey}`,
+        );
+      } else {
         break;
       }
-      logDelivery(
-        api,
-        `inbound dispatch refused by an admission race, retrying ` +
-          `attempt=${attempt}/${MAX_ADMISSION_REDISPATCHES} session_key=${sessionKey}`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, ADMISSION_REDISPATCH_DELAY_MS * attempt));
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (ownerTurn.stopped) break;
       try {
-        await runDispatch(attempt);
+        await runDispatch(races + reloadWaits);
+        if (reloadWaits > 0) tellAgentServer(account, { kind: "message_through" });
         return;
       } catch (err: unknown) {
         lastError = err;
       }
+    }
+    const refusal = String(lastError);
+    if (!ownerTurn.stopped && (isPluginReloadRefusal(refusal) || isAdmissionRaceFailure(refusal))) {
+      // No run began, so no session will ever show that this message got no answer.
+      tellAgentServer(account, { kind: "message_refused" });
+    } else if (reloadWaits > 0) {
+      tellAgentServer(account, { kind: "message_through" });
     }
     throw lastError;
   };
