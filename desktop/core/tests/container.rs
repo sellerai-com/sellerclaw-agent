@@ -131,6 +131,8 @@ struct World {
     podman: bool,
     /// How long the engine says nothing in the middle of the next download.
     silent: Option<Duration>,
+    /// The bytes of a download that are more than a few.
+    brings: u64,
 }
 
 struct Held {
@@ -338,7 +340,7 @@ fn answer(line: &str, body: &[u8], world: &mut World) -> (u16, Vec<u8>) {
             world.tags.insert("agent-image:latest".into(), newest);
             let said = |status: &str, done: u64| json!({ "id": "aaaaaaaaaaaa", "status": status, "progressDetail": { "current": done, "total": 9 } });
             let lines = [
-                said("Downloading", 4),
+                said("Downloading", world.brings.max(4)),
                 said("Download complete", 0),
                 said("Extracting", 5),
                 said("Pull complete", 0),
@@ -602,6 +604,27 @@ async fn a_port_taken_while_the_agent_was_stopped_is_changed() {
 }
 
 // ---- updating ----
+
+/// The details, opened right after an update, said that one more was on its way.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_arriving_once_a_download_is_over() {
+    let (agent, world) = world();
+    world.lock().unwrap().brings = 2_000_000;
+    agent.install(&|_, _, _| {}).await.unwrap();
+    assert!(!agent.fetching(), "the installation is over");
+
+    world.lock().unwrap().newest = "v2".into();
+    world.lock().unwrap().silent = Some(Duration::from_secs(60));
+    let halfway = tokio::time::timeout(Duration::from_secs(50), async {
+        while !agent.fetching() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    let (found, halfway) = tokio::join!(agent.fetch_update(), halfway);
+    assert!(found.unwrap());
+    halfway.expect("the new version is on its way");
+    assert!(!agent.fetching(), "the new version is here");
+}
 
 #[tokio::test]
 async fn an_update_leaves_one_container_and_one_image() {

@@ -413,6 +413,16 @@ pub struct ContainerAgent {
     arriving: Arc<AtomicBool>,
 }
 
+/// A download. When it is over, however it ended, nothing is arriving: the next look at the registry
+/// would take the word of this one for its own.
+struct Download<'a>(&'a AtomicBool);
+
+impl Drop for Download<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
 impl ContainerAgent {
     pub fn new(config: &Config, engine: Arc<dyn Engine>) -> Self {
         Self {
@@ -504,6 +514,7 @@ impl ContainerAgent {
 
     /// Downloads the image; a broken connection is tried again, the finished layers stay.
     async fn pull(&self, progress: Option<InstallProgress<'_>>) -> Result<(), AgentError> {
+        let _download = Download(&self.arriving);
         let (mut tries, mut best) = (0, 0);
         let mut sizes = HashMap::new();
         loop {
@@ -1073,10 +1084,12 @@ impl Agent for ContainerAgent {
         if self.api.image(&self.config.image).await.map_err(failed)?.is_none() {
             progress(Phase::Download, 0, 0);
             self.pull(Some(progress)).await?;
-        } else if let Err(error) =
-            self.pull_once(&mut Layers::new(&self.sizes().await, self.engine), progress).await
-        {
-            tracing::warn!(%error, "no look for a newer version, the downloaded one is used");
+        } else {
+            let _download = Download(&self.arriving);
+            let mut layers = Layers::new(&self.sizes().await, self.engine);
+            if let Err(error) = self.pull_once(&mut layers, progress).await {
+                tracing::warn!(%error, "no look for a newer version, the downloaded one is used");
+            }
         }
         progress(Phase::Start, 0, 0);
         let ports = Ports::pick().await.map_err(no_port)?;
@@ -1225,7 +1238,6 @@ impl Agent for ContainerAgent {
     }
 
     async fn fetch_update(&self) -> Result<bool, AgentError> {
-        self.arriving.store(false, Ordering::Relaxed);
         self.fetch(None).await?;
         let Some(container) = self.container().await? else { return Ok(false) };
         self.newer(&container).await
