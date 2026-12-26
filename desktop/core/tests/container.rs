@@ -459,8 +459,21 @@ fn healthy() -> Value {
     })
 }
 
+/// A paused clock jumps to the next timer as soon as the test has nothing to do, and an answer on its
+/// way over the loopback counts as nothing: macOS brings it a moment later, and a minute of waiting is
+/// over at once. A thread at work holds the clock, so every second of it leaves the network real time.
+fn pace() {
+    tokio::spawn(async {
+        loop {
+            let _ = tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(5))).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+}
+
 /// Nothing installed; the registry has version `v1`.
 fn world() -> (ContainerAgent, Shared) {
+    pace();
     // Tests run side by side: with the usual port taken, each gets one of its own.
     static USUAL: OnceLock<io::Result<std::net::TcpListener>> = OnceLock::new();
     let _ = USUAL.get_or_init(|| std::net::TcpListener::bind(("127.0.0.1", CONTROL_PORT)));
