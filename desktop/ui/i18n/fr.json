@@ -219,7 +219,7 @@
   "blocked.no_plan.text": "Choisissez un forfait dans SellerClaw. Votre agent démarre tout seul juste après.",
   "blocked.no_plan.button": "Choisir un forfait",
   "blocked.own_assistant.title": "Votre forfait n’inclut pas d’agent",
-  "blocked.own_assistant.text": "Your Own AI relie vos boutiques à votre propre Claude ou ChatGPT. Pour avoir un agent SellerClaw sur cet ordinateur, passez à un forfait avec l’agent. Il démarre tout seul juste après.",
+  "blocked.own_assistant.text": "Le forfait Connector relie vos boutiques à votre propre Claude ou ChatGPT. Pour avoir un agent SellerClaw sur cet ordinateur, passez à un forfait avec l’agent. Il démarre tout seul juste après.",
   "blocked.own_assistant.button": "Voir les forfaits",
   "blocked.plan_paused.title": "Votre forfait est suspendu",
   "blocked.plan_paused.text": "Le renouvellement n’a pas été payé. Réglez-le dans SellerClaw et votre agent reprend tout seul.",

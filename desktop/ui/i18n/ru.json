@@ -219,7 +219,7 @@
   "blocked.no_plan.text": "Выберите тариф в SellerClaw. Сразу после этого агент запустится сам.",
   "blocked.no_plan.button": "Выбрать тариф",
   "blocked.own_assistant.title": "Ваш тариф не включает агента",
-  "blocked.own_assistant.text": "Your Own AI подключает ваши магазины к вашему Claude или ChatGPT. Чтобы на этом компьютере работал агент SellerClaw, перейдите на тариф с агентом. Сразу после этого он запустится сам.",
+  "blocked.own_assistant.text": "Тариф Connector подключает ваши магазины к вашему Claude или ChatGPT. Чтобы на этом компьютере работал агент SellerClaw, перейдите на тариф с агентом. Сразу после этого он запустится сам.",
   "blocked.own_assistant.button": "Посмотреть тарифы",
   "blocked.plan_paused.title": "Ваш тариф приостановлен",
   "blocked.plan_paused.text": "Продление не оплачено. Оплатите его в SellerClaw, и агент сам продолжит работу.",

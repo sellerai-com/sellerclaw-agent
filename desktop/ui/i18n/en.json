@@ -219,7 +219,7 @@
   "blocked.no_plan.text": "Choose a plan in SellerClaw. Your agent starts by itself right after that.",
   "blocked.no_plan.button": "Choose a plan",
   "blocked.own_assistant.title": "Your plan doesn’t include an agent",
-  "blocked.own_assistant.text": "Your Own AI connects your stores to your own Claude or ChatGPT. For a SellerClaw agent on this computer, switch to a plan with the agent. It starts by itself right after that.",
+  "blocked.own_assistant.text": "The Connector plan links your stores to your own Claude or ChatGPT. For a SellerClaw agent on this computer, switch to a plan with the agent. It starts by itself right after that.",
   "blocked.own_assistant.button": "See the plans",
   "blocked.plan_paused.title": "Your plan is paused",
   "blocked.plan_paused.text": "The renewal wasn’t paid. Settle the payment in SellerClaw, and your agent goes on by itself.",

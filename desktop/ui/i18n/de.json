@@ -219,7 +219,7 @@
   "blocked.no_plan.text": "Wähle einen Tarif in SellerClaw. Dein Agent startet gleich danach von selbst.",
   "blocked.no_plan.button": "Tarif wählen",
   "blocked.own_assistant.title": "Dein Tarif enthält keinen Agenten",
-  "blocked.own_assistant.text": "Your Own AI verbindet deine Shops mit deinem eigenen Claude oder ChatGPT. Für einen SellerClaw-Agenten auf diesem Computer wechsle zu einem Tarif mit Agent. Er startet gleich danach von selbst.",
+  "blocked.own_assistant.text": "Der Tarif Connector verbindet deine Shops mit deinem eigenen Claude oder ChatGPT. Für einen SellerClaw-Agenten auf diesem Computer wechsle zu einem Tarif mit Agent. Er startet gleich danach von selbst.",
   "blocked.own_assistant.button": "Tarife ansehen",
   "blocked.plan_paused.title": "Dein Tarif ist pausiert",
   "blocked.plan_paused.text": "Die Verlängerung wurde nicht bezahlt. Begleiche die Zahlung in SellerClaw, dann macht dein Agent von selbst weiter.",

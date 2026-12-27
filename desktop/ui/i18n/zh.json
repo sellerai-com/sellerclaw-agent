@@ -219,7 +219,7 @@
   "blocked.no_plan.text": "请在 SellerClaw 中选择套餐，之后智能体会自动启动。",
   "blocked.no_plan.button": "选择套餐",
   "blocked.own_assistant.title": "你的套餐不包含智能体",
-  "blocked.own_assistant.text": "Your Own AI 会把你的店铺连接到你自己的 Claude 或 ChatGPT。如需在这台电脑上运行 SellerClaw 智能体，请改用包含智能体的套餐，之后它会自动启动。",
+  "blocked.own_assistant.text": "Connector 套餐会把你的店铺连接到你自己的 Claude 或 ChatGPT。如需在这台电脑上运行 SellerClaw 智能体，请改用包含智能体的套餐，之后它会自动启动。",
   "blocked.own_assistant.button": "查看套餐",
   "blocked.plan_paused.title": "你的套餐已暂停",
   "blocked.plan_paused.text": "续费未支付。请在 SellerClaw 中完成付款，之后智能体会自动继续。",
